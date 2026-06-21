@@ -38,7 +38,6 @@
 #include <kos/cdefs.h>
 __BEGIN_DECLS
 
-#include <kos/cdefs.h>
 #include <kos/tls.h>
 #include <kos/irq.h>
 

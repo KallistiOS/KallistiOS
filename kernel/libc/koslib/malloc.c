@@ -18,7 +18,6 @@
 
 #include <malloc.h>
 #include <assert.h>
-#include <stdio.h>
 #include <string.h>
 #include <arch/arch.h>
 
