@@ -29,11 +29,6 @@ __BEGIN_DECLS
 #  define _funlockfile(fp)
 #endif
 
-/* Keep compat with old dbglog.h inclusion */
-#include <unistd.h>
-#include <stdarg.h>
-#include <kos/fs.h>
-
 __END_DECLS
 
 #endif /* _NEWLIB_STDIO_H */
