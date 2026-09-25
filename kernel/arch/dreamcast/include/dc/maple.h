@@ -823,10 +823,10 @@ maple_device_t * maple_enum_dev(int p, int u);
     \param  func            The function code to look for.
     \return                 The device found, if any. NULL otherwise.
 */
-maple_device_t * maple_enum_type(int n, uint32 func);
+maple_device_t *maple_enum_type(size_t n, uint32 func);
 
 /** \brief   Return the Nth device that is of the requested type and supports the
-             list of capabilities given.
+             list of capabilities given (where N is zero-indexed).
     \ingroup maple
 
     Note, this only currently makes sense for controllers, since some devices
@@ -839,7 +839,7 @@ maple_device_t * maple_enum_type(int n, uint32 func);
     \param  cap             Capabilities bits to look for.
     \return                 The device found, if any. NULL otherwise.
 */
-maple_device_t * maple_enum_type_ex(int n, uint32 func, uint32 cap);
+maple_device_t *maple_enum_type_ex(size_t n, uint32 func, uint32 cap);
 
 /** \brief   Get the status struct for the requested maple device.
     \ingroup maple

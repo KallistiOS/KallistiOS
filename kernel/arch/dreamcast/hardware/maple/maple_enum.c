@@ -30,7 +30,7 @@ maple_device_t * maple_enum_dev(int p, int u) {
 }
 
 /* Return the Nth device of the requested type (where N is zero-indexed) */
-maple_device_t * maple_enum_type(int n, uint32 func) {
+maple_device_t * maple_enum_type(size_t n, uint32 func) {
     int p, u;
     maple_device_t *dev;
 
@@ -51,7 +51,7 @@ maple_device_t * maple_enum_type(int n, uint32 func) {
 
 /* Return the Nth device that is of the requested type and supports the list of
    capabilities given. */
-maple_device_t * maple_enum_type_ex(int n, uint32 func, uint32 cap) {
+maple_device_t * maple_enum_type_ex(size_t n, uint32 func, uint32 cap) {
     int p, u, d;
     maple_device_t *dev;
     uint32 f, tmp;
