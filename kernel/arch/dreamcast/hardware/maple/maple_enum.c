@@ -5,6 +5,7 @@
    (c)2008 Lawrence Sebald
  */
 
+#include <assert.h>
 #include <dc/maple.h>
 #include <kos/thread.h>
 
@@ -55,6 +56,9 @@ maple_device_t * maple_enum_type_ex(size_t n, uint32 func, uint32 cap) {
     int p, u, d;
     maple_device_t *dev;
     uint32 f, tmp;
+
+    /* If func is 0 there can be no match and it doesn't work correctly for multiple/ANY func. */
+    assert_msg(__builtin_popcount(func) == 1, "func must be a single MAPLE_FUNC_ value");
 
     for(p = 0; p < MAPLE_PORT_COUNT; ++p) {
         for(u = 0; u < MAPLE_UNIT_COUNT; ++u) {
