@@ -5,6 +5,7 @@
 
 */
 
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -314,11 +315,18 @@ static int vmufs_find_block(const vmu_root_t *root, const uint16_t *fat, const v
     return -2;
 }
 
-int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
-                     vmu_dir_t *dir, vmu_dir_t *newdirent, const void *filebuf, int size) {
+/* Write size blocks, of which only the first len bytes come from filebuf.
+   The rest of the last block is zero-filled from a bounce buffer, so we
+   never read past the end of the caller's data. */
+static int vmufs_file_write_len(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
+                                vmu_dir_t *dir, vmu_dir_t *newdirent, const void *filebuf,
+                                int size, int len) {
     int curblk, blkleft, rv;
     int vmuspaceleft;
-    uint8_t *out = (uint8_t *)filebuf;
+    const uint8_t *out = (const uint8_t *)filebuf;
+
+    /* The data has to end somewhere in the last block */
+    assert(len > (size - 1) * VMU_BLOCK_SIZE && len <= size * VMU_BLOCK_SIZE);
 
     /* Files must be at least one block long */
     if(size <= 0) {
@@ -352,8 +360,17 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
 
     /* While we've got stuff remaining... */
     while(blkleft > 0) {
-        /* Write the block */
-        rv = vmu_block_write(dev, curblk, out);
+        /* Write the block, going through the bounce buffer if the
+           caller's data ends partway through it */
+        if(len < VMU_BLOCK_SIZE) {
+            uint8_t tail[VMU_BLOCK_SIZE] = {0};
+
+            memcpy(tail, out, len);
+            rv = vmu_block_write(dev, curblk, tail);
+        }
+        else {
+            rv = vmu_block_write(dev, curblk, out);
+        }
 
         if(rv != 0) {
             dbglog(DBG_ERROR, "vmufs_file_write: can't write block %d on device %c%c (error %d)\n",
@@ -364,6 +381,7 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
         /* Scoot our counters */
         blkleft--;
         out += VMU_BLOCK_SIZE;
+        len -= VMU_BLOCK_SIZE;
 
         /* If we have blocks left, find another free block. Otherwise,
            write out a terminator. */
@@ -395,6 +413,12 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
     }
 
     return 0;
+}
+
+int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
+                     vmu_dir_t *dir, vmu_dir_t *newdirent, const void *filebuf, int size) {
+    return vmufs_file_write_len(dev, root, fat, dir, newdirent, filebuf,
+                                size, size * VMU_BLOCK_SIZE);
 }
 
 int vmufs_file_delete(const vmu_root_t *root, uint16_t *fat, vmu_dir_t *dir, const char *fn) {
@@ -665,9 +689,14 @@ int vmufs_write(maple_device_t *dev, const char *fn, void *inbuf, int insize, in
     uint16_t    *fat = NULL;
     int     oldinsize, fatsize, dirsize, idx, rv = 0, st;
 
+    if(insize <= 0) {
+        dbglog(DBG_ERROR, "vmufs_write: can't write file '%s' with size %d\n", fn, insize);
+        return -1;
+    }
+
     /* Round up the size if necessary */
     oldinsize = insize;
-    insize = !oldinsize ? VMU_BLOCK_SIZE : __align_up(insize, VMU_BLOCK_SIZE);
+    insize = __align_up(insize, VMU_BLOCK_SIZE);
 
     if(oldinsize != insize) {
         dbglog(DBG_WARNING, "vmufs_write: padded file '%s' from %d to %d bytes\n",
@@ -725,7 +754,8 @@ int vmufs_write(maple_device_t *dev, const char *fn, void *inbuf, int insize, in
     // If any of these fail, the action to take can be decided by the caller.
 
     /* Write out the data and update our structs */
-    if((st = vmufs_file_write(dev, &root, fat, dir, &nd, inbuf, insize / VMU_BLOCK_SIZE)) < 0) {
+    if((st = vmufs_file_write_len(dev, &root, fat, dir, &nd, inbuf,
+                                   insize / VMU_BLOCK_SIZE, oldinsize)) < 0) {
         if(st == -2)
             rv = -7;
         else
