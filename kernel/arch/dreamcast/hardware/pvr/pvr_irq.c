@@ -45,8 +45,8 @@ static void pvr_group_advance(void) {
         // Usually the done interrupts come before the DMA's, but the order
         // isn't guaranteed.
         for(i = 0; i < PVR_OPB_COUNT; i++) {
-            if((pvr_state.lists_enabled & BIT(i)) &&
-               pvr_state.lists_done[i] < next)
+            if((pvr_state.group_lists[next - 1] & BIT(i)) &&
+               pvr_state.lists_done[i] < pvr_lists_done_by(next - 1, i))
                 return;
         }
 
@@ -154,7 +154,7 @@ void pvr_group_sync(void) {
    interrupt from an earlier group from being mistaken for one of the next
    group. The done interrupts of a group's lists let the next group go. */
 static inline void pvr_list_done(pvr_list_t list) {
-    if(++pvr_state.lists_done[list] >= pvr_state.group_count)
+    if(++pvr_state.lists_done[list] >= pvr_state.lists_done_target[list])
         pvr_state.lists_transferred |= BIT(list);
 
     pvr_group_advance();
