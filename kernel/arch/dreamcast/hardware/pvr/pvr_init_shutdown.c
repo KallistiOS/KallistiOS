@@ -56,6 +56,14 @@ int pvr_init(const pvr_init_params_t *params) {
         return -1;
     }
 
+    /* Check the list group count */
+    if(params->list_group_count < 0 ||
+       params->list_group_count > PVR_MAX_LIST_GROUPS) {
+        dbglog(DBG_ERROR, "pvr: list_group_count %d out of range (0 to %d)\n",
+               params->list_group_count, PVR_MAX_LIST_GROUPS);
+        return -1;
+    }
+
     /* Clear out video memory */
     vid_empty();
 
@@ -73,6 +81,10 @@ int pvr_init(const pvr_init_params_t *params) {
     pvr_state.fsaa = params->fsaa_enabled;
 
     pvr_state.vbuf_doublebuf = !params->vbuf_doublebuf_disabled;
+
+    /* List groups */
+    pvr_state.group_count = params->list_group_count > 1 ?
+                            params->list_group_count : 1;
 
     /* Everything's clear, do the initial buffer pointer setup */
     pvr_allocate_buffers(params);
@@ -190,6 +202,12 @@ int pvr_init(const pvr_init_params_t *params) {
 int pvr_shutdown(void) {
     if(!pvr_state.valid)
         return -1;
+
+    /* With vertex DMA, a scene's lists go to the TA after
+       pvr_scene_finish(). Let the TA take them: reset in the middle of it,
+       a scene with list groups after the next pvr_init() never registers. */
+    if(pvr_state.dma_mode)
+        pvr_wait_ready();
 
     /* Set us invalid */
     pvr_state.valid = 0;
