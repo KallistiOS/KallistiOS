@@ -1033,7 +1033,7 @@ extern uint32_t pvr_dr_addr;
     \param  data            A pointer to the 32-byte payload.
                             The pointer must be aligned to 8 bytes.
 */
-void pvr_send_to_ta(void *data);
+void pvr_send_to_ta(const void *data);
 
 /** @} */
 
