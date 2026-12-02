@@ -595,7 +595,7 @@ static inline void thd_schedule_inner(kthread_t *thd, uint64_t now) {
 static inline prio_t thd_calc_prio(const kthread_t *thd, uint32_t now) {
     prio_t prio = thd->prio;
 
-    if(__predict_true(prio < PRIO_MAX))
+    if(__predict_true(prio <= PRIO_MAX))
        prio >>= (now - (uint32_t)thd->cpu_time.scheduled) >> thd_ageing_ms_log2;
 
     return prio;
