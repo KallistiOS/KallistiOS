@@ -28,9 +28,9 @@ clean: rm-elf
 rm-elf:
 	-rm -f $(TARGET) gmon.out
 
-# The -pg here is the trigger for the auto-linked runtime.
+# The CFLAGS here is the trigger for the auto-linked runtime.
 $(TARGET): $(OBJS)
-	kos-cc -pg -o $(TARGET) $(OBJS)
+	kos-cc $(CFLAGS) -o $(TARGET) $(OBJS)
 
 # Run on the console. The program writes gmon.out to /pc, so /pc must map to a
 # writable host directory -- "dc/kos-tool -m ." maps it to this one (where `make
