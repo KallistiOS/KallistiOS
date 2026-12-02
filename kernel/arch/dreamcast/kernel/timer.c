@@ -107,8 +107,16 @@ int timer_prime(int which, uint32_t speed, int interrupts) {
    instead of a rate. Used by the primary timer stuff. */
 static int timer_prime_wait(int which, uint32_t millis, int interrupts) {
     /* Calculate the countdown, formula is P0 * millis/div*1000. We
-       rearrange the math a bit here to avoid integer overflows. */
-    const uint32_t cd = (TIMER_PCK / TDIV(TIMER_TPSC)) * millis / 1000;
+       rearrange the math a bit here to avoid integer overflows,
+       and 64-bit math. This is similar to the following:
+
+       cd = (TIMER_PCK / TDIV(TIMER_TPSC)) * millis / 1000;
+
+       The 25 multiplier makes sure that "TIMER_PCK * 25 / 1000" is an integer,
+       that still fits in 32 bits.
+     */
+
+    const uint32_t cd = (TIMER_PCK * 25 / 1000) * millis / TDIV(TIMER_TPSC) / 25;
 
     return timer_prime_apply(which, cd, interrupts);
 }
