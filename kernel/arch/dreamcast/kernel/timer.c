@@ -71,6 +71,9 @@ typedef enum PCK_DIV {
  * 199499520 Hz. The peripheral clock is a quarter of that. */
 #define TIMER_PCK       (199499520 / 4)
 
+#define TIMER_MAX_TIMEOUT_MS \
+    ((uint32_t)((1ull << 32) * 1000ull / (25ull * TIMER_PCK)))
+
 /* Timer registers, indexed by Timer ID. */
 static const unsigned tcors[] = { TCOR0, TCOR1, TCOR2 };
 static const unsigned tcnts[] = { TCNT0, TCNT1, TCNT2 };
@@ -105,7 +108,7 @@ int timer_prime(int which, uint32_t speed, int interrupts) {
 
 /* Works like timer_prime, but takes an interval in milliseconds
    instead of a rate. Used by the primary timer stuff. */
-static int timer_prime_wait(int which, uint32_t millis, int interrupts) {
+static int timer_prime_wait(int which, uint32_t millis) {
     /* Calculate the countdown, formula is P0 * millis/div*1000. We
        rearrange the math a bit here to avoid integer overflows,
        and 64-bit math. This is similar to the following:
@@ -118,7 +121,7 @@ static int timer_prime_wait(int which, uint32_t millis, int interrupts) {
 
     const uint32_t cd = (TIMER_PCK * 25 / 1000) * millis / TDIV(TIMER_TPSC) / 25;
 
-    return timer_prime_apply(which, cd, interrupts);
+    return timer_prime_apply(which, cd, 1);
 }
 
 /* Start a timer -- starts it running (and interrupts if applicable) */
@@ -253,37 +256,20 @@ timer_val_t __dreamcast_get_ticks(void) {
    millis has passed. For the DC you can't have timers spaced out more
    than about one second, so we emulate longer waits with a counter. */
 static timer_primary_callback_t tp_callback;
-static uint32_t tp_ms_remaining;
 
 /* IRQ handler for the primary timer interrupt. */
 static void tp_handler(irq_t src, irq_context_t *cxt, void *data) {
     (void)src;
     (void)data;
 
-    /* Are we at zero? */
-    if(tp_ms_remaining == 0) {
-        /* Disable any further timer events. The callback may
-           re-enable them of course. */
-        timer_stop(TMU0);
-        timer_disable_ints(TMU0);
+    /* Disable any further timer events. The callback may
+       re-enable them of course. */
+    timer_stop(TMU0);
+    timer_disable_ints(TMU0);
 
-        /* Call the callback, if any */
-        if(tp_callback)
-            tp_callback(cxt);
-    }
-    /* Do we have less than a second remaining? */
-    else if(tp_ms_remaining < 1000) {
-        /* Schedule a "last leg" timer. */
-        timer_stop(TMU0);
-        timer_prime_wait(TMU0, tp_ms_remaining, 1);
-        timer_clear(TMU0);
-        timer_start(TMU0);
-        tp_ms_remaining = 0;
-    }
-    /* Otherwise, we're just counting down. */
-    else {
-        tp_ms_remaining -= 1000;
-    }
+    /* Call the callback, if any */
+    if(tp_callback)
+        tp_callback(cxt);
 }
 
 /* Enable / Disable primary kernel timer */
@@ -310,29 +296,17 @@ timer_primary_callback_t timer_primary_set_callback(timer_primary_callback_t cb)
 
 void timer_primary_wakeup(uint32_t millis) {
     /* Don't allow zero */
-    if(millis == 0) {
-        assert_msg(millis != 0, "Received invalid wakeup delay");
-        millis++;
-    }
+    assert_msg(millis != 0, "Invalid wakeup delay");
+
+    if (millis > TIMER_MAX_TIMEOUT_MS)
+        millis = TIMER_MAX_TIMEOUT_MS;
 
     /* Make sure we stop any previous wakeup */
     timer_stop(TMU0);
 
-    /* If we have less than a second to wait, then just schedule the
-       timeout event directly. Otherwise schedule a periodic second
-       timer. We'll replace this on the last leg in the IRQ. */
-    if(millis >= 1000) {
-        timer_prime_wait(TMU0, 1000, 1);
-        timer_clear(TMU0);
-        timer_start(TMU0);
-        tp_ms_remaining = millis - 1000;
-    }
-    else {
-        timer_prime_wait(TMU0, millis, 1);
-        timer_clear(TMU0);
-        timer_start(TMU0);
-        tp_ms_remaining = 0;
-    }
+    timer_prime_wait(TMU0, millis);
+    timer_clear(TMU0);
+    timer_start(TMU0);
 }
 
 /* Init */
