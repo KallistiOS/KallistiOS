@@ -678,6 +678,8 @@ void thd_schedule(bool front_of_line) {
     /* We should now have a runnable thread, so remove it from the
        run queue and switch to it. */
     thd_schedule_inner(next_thd, now);
+
+    timer_primary_wakeup(thd_sched_ms);
 }
 
 /* Temporary priority boosting function: call this from within an interrupt
@@ -732,7 +734,6 @@ static void thd_timer_hnd(irq_context_t *context) {
     //printf("timer woke at %d\n", (uint32_t)now);
 
     thd_schedule(false);
-    timer_primary_wakeup(thd_sched_ms);
 }
 
 /*****************************************************************************/
