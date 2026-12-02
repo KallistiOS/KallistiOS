@@ -79,6 +79,8 @@ static const unsigned tcors[] = { TCOR0, TCOR1, TCOR2 };
 static const unsigned tcnts[] = { TCNT0, TCNT1, TCNT2 };
 static const unsigned tcrs[] = { TCR0, TCR1, TCR2 };
 
+static const irq_t timer_irqs[] = { EXC_TMU0_TUNI0, EXC_TMU1_TUNI1, EXC_TMU2_TUNI2 };
+
 /* Apply timer configuration to registers. */
 static int timer_prime_apply(int which, uint32_t count, int interrupts) {
     assert(which <= TMU2);
@@ -264,8 +266,8 @@ static void tp_handler(irq_t src, irq_context_t *cxt, void *data) {
 
     /* Disable any further timer events. The callback may
        re-enable them of course. */
-    timer_stop(TMU0);
-    timer_disable_ints(TMU0);
+    timer_stop(TIMER_ID);
+    timer_disable_ints(TIMER_ID);
 
     /* Call the callback, if any */
     if(tp_callback)
@@ -277,15 +279,15 @@ static void timer_primary_init(void) {
     /* Clear out our vars */
     tp_callback = NULL;
 
-    /* Clear out TMU0 and get ready for wakeups */
-    irq_set_handler(EXC_TMU0_TUNI0, tp_handler, NULL);
-    timer_clear(TMU0);
+    /* Clear out TIMER_ID and get ready for wakeups */
+    irq_set_handler(timer_irqs[TIMER_ID], tp_handler, NULL);
+    timer_clear(TIMER_ID);
 }
 
 static void timer_primary_shutdown(void) {
-    timer_stop(TMU0);
-    timer_disable_ints(TMU0);
-    irq_set_handler(EXC_TMU0_TUNI0, NULL, NULL);
+    timer_stop(TIMER_ID);
+    timer_disable_ints(TIMER_ID);
+    irq_set_handler(timer_irqs[TIMER_ID], NULL, NULL);
 }
 
 timer_primary_callback_t timer_primary_set_callback(timer_primary_callback_t cb) {
@@ -302,11 +304,11 @@ void timer_primary_wakeup(uint32_t millis) {
         millis = TIMER_MAX_TIMEOUT_MS;
 
     /* Make sure we stop any previous wakeup */
-    timer_stop(TMU0);
+    timer_stop(TIMER_ID);
 
-    timer_prime_wait(TMU0, millis);
-    timer_clear(TMU0);
-    timer_start(TMU0);
+    timer_prime_wait(TIMER_ID, millis);
+    timer_clear(TIMER_ID);
+    timer_start(TIMER_ID);
 }
 
 /* Init */
