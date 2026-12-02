@@ -185,18 +185,20 @@ int genwait_wake_thd(const void *obj, kthread_t *thd, int err) {
     return genwait_wake_thd_cnt(obj, 1, thd, err);
 }
 
-void genwait_check_timeouts(uint64_t tm) {
+unsigned int genwait_check_timeouts(uint64_t tm) {
     kthread_t   *t;
 
     while((t = tq_next())) {
         /* If the next timeout is beyond our current time, then
            forget about it. */
         if(t->wait_timeout > tm)
-            return;
+            return t->wait_timeout - tm;
 
         /* Re-activate it with an error code */
         genwait_unqueue(t, EAGAIN);
     }
+
+    return 0;
 }
 
 int genwait_init(void) {
