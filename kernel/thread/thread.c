@@ -94,6 +94,9 @@ static size_t thd_count = 0;
 /* The idle task */
 static kthread_t *thd_idle_thd = NULL;
 
+/* Whether or not we're in dynamic ticks mode */
+static bool dynticks;
+
 /*****************************************************************************/
 /* Debug */
 
@@ -327,6 +330,23 @@ void thd_add_to_runnable(kthread_t *t, bool front_of_line) {
         TAILQ_INSERT_TAIL(&run_queue, t, thdq);
 
     t->flags |= THD_QUEUED;
+
+    if (dynticks) {
+        dynticks = false;
+
+        if (thd_current != thd_idle_thd) {
+            uint64_t now = timer_ms_gettime64();
+            uint32_t time_ms = now - thd_current->cpu_time.scheduled;
+
+            if (time_ms < thd_sched_ms) {
+                timer_primary_wakeup(thd_sched_ms - time_ms);
+                return;
+            }
+        }
+
+        timer_primary_wakeup(0);
+        timer_enable_ints(TIMER_ID);
+    }
 }
 
 /* Removes a thread from the runnable queue, if it's there. */
@@ -618,12 +638,13 @@ void thd_schedule(bool front_of_line) {
     kthread_t *thd, *next_thd = NULL;
     prio_t prio, max_prio = INT_MAX;
     uint64_t now = timer_ms_gettime64();
+    unsigned int nb_runnable = 0, nb_polling = 0;
 
     /* If idle and reaper are the only things left, something is wrong. */
     assert_msg(thd_count > 2, "thd_schedule: idle tasks are the only things left\n");
 
     /* Look for timed out waits */
-    genwait_check_timeouts(now);
+    unsigned int next_timeout_ms = genwait_check_timeouts(now);
 
     /* Search downwards through the run queue for a runnable thread; if
        we don't find a normal runnable thread, the idle process will
@@ -643,6 +664,9 @@ void thd_schedule(bool front_of_line) {
                     thd->state = STATE_READY;
                     CONTEXT_RET(thd->context) = ret;
                 }
+                else {
+                    nb_polling++;
+                }
             }
         }
 
@@ -655,10 +679,14 @@ void thd_schedule(bool front_of_line) {
             next_thd = thd;
             max_prio = prio;
         }
+
+        nb_runnable++;
     }
 
     /* If the thread is still running, or has been set to poll re-enqueue. */
     if(thd_current->state == STATE_RUNNING) {
+        nb_runnable++;
+
         thd_current->state = STATE_READY;
         thd_add_to_runnable(thd_current, front_of_line);
 
@@ -669,6 +697,7 @@ void thd_schedule(bool front_of_line) {
             next_thd = thd_current;
     }
     else if(__predict_false(thd_current->state == STATE_POLLING)) {
+        nb_polling++;
         thd_add_to_runnable(thd_current, front_of_line);
     }
 
@@ -679,7 +708,16 @@ void thd_schedule(bool front_of_line) {
        run queue and switch to it. */
     thd_schedule_inner(next_thd, now);
 
-    timer_primary_wakeup(thd_sched_ms);
+    dynticks = nb_runnable == 2 && nb_polling == 0
+        && (next_timeout_ms == 0 || next_timeout_ms > thd_sched_ms);
+
+    if (!dynticks)
+        next_timeout_ms = thd_sched_ms;
+
+    if (next_timeout_ms == 0)
+        timer_disable_ints(TIMER_ID);
+    else
+        timer_primary_wakeup(next_timeout_ms);
 }
 
 /* Temporary priority boosting function: call this from within an interrupt

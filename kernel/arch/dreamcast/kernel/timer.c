@@ -297,9 +297,6 @@ timer_primary_callback_t timer_primary_set_callback(timer_primary_callback_t cb)
 }
 
 void timer_primary_wakeup(uint32_t millis) {
-    /* Don't allow zero */
-    assert_msg(millis != 0, "Invalid wakeup delay");
-
     if (millis > TIMER_MAX_TIMEOUT_MS)
         millis = TIMER_MAX_TIMEOUT_MS;
 
