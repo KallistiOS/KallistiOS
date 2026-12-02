@@ -90,7 +90,8 @@ inline static void get_vert(int *seed, int *x, int *y, int *col) {
 
 static void do_frame(void) {
     pvr_vertex_t *vert;
-    int x=0, y=0, z=0, col=0;
+    int x=0, y=0, col=0;
+    float z = 0.0f;
     int i;
     static int oldseed = 0xdeadbeef;
     int seed = oldseed;
@@ -100,7 +101,7 @@ static void do_frame(void) {
     pvr_prim(&hdr, sizeof(hdr));
 
     get_vert(&seed, &x, &y, &col);
-    z = getnum(&seed, 128) + 1;
+    z = (float)getnum(&seed, 128) + 1;
 
     vert = pvr_dr_target();
     vert->flags = PVR_CMD_VERTEX;
