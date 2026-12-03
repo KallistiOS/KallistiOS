@@ -32,6 +32,15 @@ __BEGIN_DECLS
     @{
 */
 
+/** \name  Member Availability Macros
+    \brief Signifies presence of optional dirent fields
+    @{
+*/
+#define _DIRENT_HAVE_D_OFF      /** \brief dirent::d_off is available. */
+#define _DIRENT_HAVE_D_RECLEN   /** \brief dirent::d_reclen is available. */
+#define _DIRENT_HAVE_D_TYPE     /** \brief dirent::d_type is available. */
+/** @} */
+
 /** \name  Directory File Types
     \brief POSIX file types for dirent::d_type
 
@@ -60,7 +69,11 @@ __BEGIN_DECLS
     the VFS.
  */
 struct dirent {
-    int      d_ino;    /**< \brief File unique identifier */
+    union {
+        ino_t d_ino;    /**< \brief File unique identifier (BSD) */
+        ino_t d_fileno; /**< \brief File Serial Number (libc) */
+    };
+
     off_t    d_off;    /**< \brief File offset */
     uint16_t d_reclen; /**< \brief Record length */
     uint8_t  d_type;   /**< \brief File type */
