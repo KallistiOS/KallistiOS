@@ -69,7 +69,11 @@ __BEGIN_DECLS
     the VFS.
  */
 struct dirent {
-    int      d_ino;    /**< \brief File unique identifier */
+    union {
+        ino_t d_ino;    /**< \brief File unique identifier (BSD) */
+        ino_t d_fileno; /**< \brief File Serial Number (libc) */
+    };
+
     off_t    d_off;    /**< \brief File offset */
     uint16_t d_reclen; /**< \brief Record length */
     uint8_t  d_type;   /**< \brief File type */
