@@ -17,7 +17,7 @@
     `where full` and moving on from the breakpoint with `continue`.
 */
 
-#include <arch/gdb.h>
+#include <dc/gdb.h>
 #include <kos/dbglog.h>
 
 #include <stdio.h>
