@@ -13,8 +13,10 @@
 #include <kos/dbglog.h>
 #include <kos/genwait.h>
 #include <kos/regfield.h>
+#include <kos/thread.h>
 
 #include <stdio.h>
+#include <string.h>
 
 /*
    PVR interrupt handler; the way things are setup, we're gonna get
@@ -25,54 +27,137 @@
    rendering time.
 */
 
-// Find the next list to DMA out. If we have none left to do, then do
-// nothing. Otherwise, start the DMA and chain back to us upon completion.
-static void dma_next_list(void *thread) {
-    volatile pvr_dma_buffers_t * b;
+/* How long the TA gets to take the lists of a list group, in ms */
+#define PVR_GROUP_TIMEOUT_MS 100
+
+/* The TA has been given every list of the group being sent. Once it has
+   taken them (their done interrupts), move it on to the next group, if there
+   is one, and free the channel for the next group or DMA. Called with
+   interrupts disabled. */
+static void pvr_group_advance(void) {
+    int next = pvr_state.group_next;
     unsigned int i;
 
-    // Get the buffers for this frame.
-    b = pvr_state.dma_buffers + (pvr_state.ram_target ^ 1);
+    if(!pvr_state.group_fed)
+        return;
 
+    if(next) {
+        // Usually the done interrupts come before the DMA's, but the order
+        // isn't guaranteed.
+        for(i = 0; i < PVR_OPB_COUNT; i++) {
+            if((pvr_state.group_lists[next - 1] & BIT(i)) &&
+               pvr_state.lists_done[i] < pvr_lists_done_by(next - 1, i))
+                return;
+        }
+
+        pvr_ta_continue_group(next);
+    }
+    else {
+        // That was the scene's last group: its buffers are empty again.
+        pvr_state.dma_buffers[pvr_state.dma_target].ready = 0;
+    }
+
+    pvr_state.group_fed = 0;
+    sem_signal((semaphore_t *)&pvr_state.dma_lock);
+
+    if(irq_inside_int())
+        thd_schedule(true);
+}
+
+// Find the next list to DMA out, start the DMA and chain back to us upon
+// completion. If we have none left to do, the TA has the whole group.
+static void dma_next_list(void *thread) {
+    volatile pvr_dma_buffers_t *b;
+    unsigned int i;
+
+    // Get the buffers the lists are sent from.
+    b = pvr_state.dma_buffers + pvr_state.dma_target;
+
+    if(pvr_state.lists_to_dma) {
+        i = __builtin_ctz(pvr_state.lists_to_dma);
+
+        // Mark this list as processed.
+        pvr_state.lists_to_dma &= ~BIT(i);
+
+        // Start the DMA transfer, chaining to ourselves.
+        pvr_dma_load_ta(b->base[i] + pvr_state.dma_start[i],
+                        pvr_state.dma_end[i] - pvr_state.dma_start[i], 0,
+                        dma_next_list, thread);
+        return;
+    }
+
+    pvr_state.group_fed = 1;
+    pvr_group_advance();
+}
+
+/* Take the channel. If the TA never finishes the lists of the group sent
+   before (a list it has no room for, say), go on without it after a while,
+   so that the scene ends. */
+static void pvr_group_lock(void) {
+    while(sem_wait_timed((semaphore_t *)&pvr_state.dma_lock,
+                         PVR_GROUP_TIMEOUT_MS) < 0) {
+        irq_disable_scoped();
+
+        if(pvr_state.group_fed) {
+            dbglog(DBG_WARNING, "pvr: timed out waiting for the lists of "
+                   "list group %d\n", pvr_state.group_next - 1);
+
+            if(pvr_state.group_next)
+                pvr_ta_continue_group(pvr_state.group_next);
+
+            pvr_state.group_fed = 0;
+            sem_signal((semaphore_t *)&pvr_state.dma_lock);
+        }
+    }
+}
+
+void pvr_group_send(uint32_t lists, int next) {
+    volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
+    unsigned int i;
+
+    pvr_group_lock();
+
+    irq_disable_scoped();
+
+    pvr_state.dma_target = pvr_state.ram_target;
+    pvr_state.lists_to_dma = lists;
+    pvr_state.group_next = next;
+    pvr_state.group_sync = 1;
+
+    // The part of each buffer written since the group before.
     for(i = 0; i < PVR_OPB_COUNT; i++) {
-        if((pvr_state.lists_enabled & BIT(i))
-                && !(pvr_state.lists_dmaed & BIT(i))) {
-
-            /* If we are in PVR DMA mode, yet we haven't associated a
-               RAM-residing vertex buffer with the current list
-               (because we submitted it directly, for example),
-               mark it as complete, so we skip trying to DMA it. */
-            if(!b->base[i]) {
-                pvr_state.lists_dmaed |= BIT(i);
-                continue;
-            }
-
-            // Mark this list as processed.
-            pvr_state.lists_dmaed |= BIT(i);
-
-            // Start the DMA transfer, chaining to ourselves.
-            pvr_dma_load_ta(b->base[i], b->ptr[i], 0, dma_next_list, thread);
-            return;
+        if(lists & BIT(i)) {
+            pvr_state.dma_start[i] = b->sent[i];
+            pvr_state.dma_end[i] = b->ptr[i];
+            b->sent[i] = b->ptr[i];
         }
     }
 
-    // If that was the last one, then free up the DMA channel.
-    pvr_state.lists_dmaed = 0;
-
-    // Unlock
-    sem_signal((semaphore_t *)&pvr_state.dma_lock);
-
-    // Buffers are now empty again
-    pvr_state.dma_buffers[pvr_state.ram_target ^ 1].ready = 0;
-}
-
-void pvr_start_dma(void) {
-    pvr_sync_stats(PVR_SYNC_REGSTART);
-
-    sem_wait((semaphore_t *)&pvr_state.dma_lock);
-
     // Begin DMAing the first list.
     dma_next_list(thd_get_current());
+}
+
+void pvr_group_sync(void) {
+    if(!pvr_state.group_sync)
+        return;
+
+    pvr_group_lock();
+    sem_signal((semaphore_t *)&pvr_state.dma_lock);
+
+    pvr_state.group_sync = 0;
+}
+
+/* A list-done interrupt arrived. With several list groups, a list finishes
+   once per group that has it; the list counts as transferred after the
+   last of those, so that the render starts only once the whole scene is in.
+   Counting (rather than resetting a mask at each group) also keeps a late
+   interrupt from an earlier group from being mistaken for one of the next
+   group. The done interrupts of a group's lists let the next group go. */
+static inline void pvr_list_done(pvr_list_t list) {
+    if(++pvr_state.lists_done[list] >= pvr_state.lists_done_target[list])
+        pvr_state.lists_transferred |= BIT(list);
+
+    pvr_group_advance();
 }
 
 static void pvr_render_lists(void) {
@@ -96,6 +181,7 @@ static void pvr_render_lists(void) {
 
         // Switch to the clean TA buffer.
         pvr_state.lists_transferred = 0;
+        memset((void *)pvr_state.lists_done, 0, sizeof(pvr_state.lists_done));
         pvr_sync_reg_buffer();
 
         // The TA is no longer busy.
@@ -141,19 +227,19 @@ void pvr_int_handler(uint32_t code, void *data) {
     // What kind of event did we get?
     switch(code) {
         case ASIC_EVT_PVR_OPAQUEDONE:
-            pvr_state.lists_transferred |= BIT(PVR_LIST_OP_POLY);
+            pvr_list_done(PVR_LIST_OP_POLY);
             break;
         case ASIC_EVT_PVR_TRANSDONE:
-            pvr_state.lists_transferred |= BIT(PVR_LIST_TR_POLY);
+            pvr_list_done(PVR_LIST_TR_POLY);
             break;
         case ASIC_EVT_PVR_OPAQUEMODDONE:
-            pvr_state.lists_transferred |= BIT(PVR_LIST_OP_MOD);
+            pvr_list_done(PVR_LIST_OP_MOD);
             break;
         case ASIC_EVT_PVR_TRANSMODDONE:
-            pvr_state.lists_transferred |= BIT(PVR_LIST_TR_MOD);
+            pvr_list_done(PVR_LIST_TR_MOD);
             break;
         case ASIC_EVT_PVR_PTDONE:
-            pvr_state.lists_transferred |= BIT(PVR_LIST_PT_POLY);
+            pvr_list_done(PVR_LIST_PT_POLY);
             break;
         case ASIC_EVT_PVR_RENDERDONE_TSP:
             pvr_state.render_busy = 0;
