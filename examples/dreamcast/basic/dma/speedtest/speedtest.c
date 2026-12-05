@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
-#include <arch/dmac.h>
+#include <dc/dmac.h>
 #include <arch/timer.h>
 #include <kos/irq.h>
 #include <dc/pvr.h>
