@@ -19,9 +19,9 @@
 */
 
 #include <arch/arch.h>
-#include <arch/gdb.h>
 
 #include <dc/dcload.h>
+#include <dc/gdb.h>
 #include <dc/scif.h>
 
 #include <stdio.h>

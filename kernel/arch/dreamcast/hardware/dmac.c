@@ -4,8 +4,8 @@
 
    Copyright (C) 2025 Paul Cercueil
 */
-#include <arch/dmac.h>
 
+#include <dc/dmac.h>
 #include <dc/memory.h>
 
 #include <kos/cache.h>

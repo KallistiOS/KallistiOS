@@ -11,7 +11,7 @@
 
 #include <stdio.h>
 #include <errno.h>
-#include <arch/dmac.h>
+#include <dc/dmac.h>
 #include <dc/pvr.h>
 #include <dc/asic.h>
 #include <dc/sq.h>

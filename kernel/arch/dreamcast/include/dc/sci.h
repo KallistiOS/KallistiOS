@@ -21,7 +21,7 @@
 #include <kos/cdefs.h>
 __BEGIN_DECLS
 
-#include <arch/dmac.h>
+#include <dc/dmac.h>
 #include <stdint.h>
 #include <stdbool.h>
 
