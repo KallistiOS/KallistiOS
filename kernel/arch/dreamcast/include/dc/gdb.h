@@ -1,11 +1,11 @@
 /* KallistiOS ##version##
 
-   arch/dreamcast/include/arch/gdb.h
+   arch/dreamcast/include/dc/gdb.h
    (c)2002 Megan Potter
 
 */
 
-/** \file    arch/gdb.h
+/** \file    dc/gdb.h
     \brief   GNU Debugger support.
     \ingroup debugging_gdb
 

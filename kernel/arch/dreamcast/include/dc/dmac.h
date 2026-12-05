@@ -1,6 +1,6 @@
 /* KallistiOS ##version##
 
-   dmac.h
+   arch/dreamcast/include/dc/dmac.h
    Copyright (C) 2024 Paul Cercueil
 
 */
