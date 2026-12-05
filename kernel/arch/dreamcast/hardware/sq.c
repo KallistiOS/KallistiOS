@@ -10,7 +10,7 @@
 
 #include <assert.h>
 
-#include <arch/mmu.h>
+#include <dc/mmu.h>
 #include <dc/sq.h>
 #include <kos/cache.h>
 #include <kos/dbglog.h>
