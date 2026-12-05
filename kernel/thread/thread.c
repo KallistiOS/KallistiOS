@@ -595,7 +595,7 @@ static inline void thd_schedule_inner(kthread_t *thd, uint64_t now) {
 static inline prio_t thd_calc_prio(const kthread_t *thd, uint32_t now) {
     prio_t prio = thd->prio;
 
-    if(__predict_true(prio < PRIO_MAX))
+    if(__predict_true(prio <= PRIO_MAX))
        prio >>= (now - (uint32_t)thd->cpu_time.scheduled) >> thd_ageing_ms_log2;
 
     return prio;
@@ -678,6 +678,8 @@ void thd_schedule(bool front_of_line) {
     /* We should now have a runnable thread, so remove it from the
        run queue and switch to it. */
     thd_schedule_inner(next_thd, now);
+
+    timer_primary_wakeup(thd_sched_ms);
 }
 
 /* Temporary priority boosting function: call this from within an interrupt
@@ -732,7 +734,6 @@ static void thd_timer_hnd(irq_context_t *context) {
     //printf("timer woke at %d\n", (uint32_t)now);
 
     thd_schedule(false);
-    timer_primary_wakeup(thd_sched_ms);
 }
 
 /*****************************************************************************/
