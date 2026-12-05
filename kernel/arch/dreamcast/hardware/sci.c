@@ -4,10 +4,10 @@
    Copyright (C) 2025 Ruslan Rostovtsev
 */
 
+#include <dc/dmac.h>
 #include <dc/sci.h>
 #include <dc/math.h>
 #include <arch/arch.h>
-#include <arch/dmac.h>
 #include <kos/timer.h>
 
 #include <kos/dbglog.h>
