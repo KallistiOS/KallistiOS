@@ -119,7 +119,7 @@ void pvr_poly_cxt_col(pvr_poly_cxt_t *dst, pvr_list_t list) {
     dst->depth.comparison = PVR_DEPTHCMP_GREATER;
     dst->depth.write = PVR_DEPTHWRITE_ENABLE;
     dst->gen.culling = PVR_CULLING_CCW;
-    dst->gen.strip_len = PVR_STRIP_LEN_2;
+    dst->gen.strip_len = PVR_STRIP_LEN_6;
     dst->txr.enable = false;
 
     dst->gen.alpha = alpha;
@@ -158,7 +158,7 @@ void pvr_poly_cxt_txr(pvr_poly_cxt_t *dst, pvr_list_t list,
     dst->depth.comparison = PVR_DEPTHCMP_GREATER;
     dst->depth.write = PVR_DEPTHWRITE_ENABLE;
     dst->gen.culling = PVR_CULLING_CCW;
-    dst->gen.strip_len = PVR_STRIP_LEN_2;
+    dst->gen.strip_len = PVR_STRIP_LEN_6;
     dst->txr.enable = true;
 
     dst->gen.alpha = alpha;
@@ -483,7 +483,7 @@ void pvr_poly_cxt_col_mod(pvr_poly_cxt_t *dst, pvr_list_t list) {
     dst->depth.comparison = PVR_DEPTHCMP_GREATER;
     dst->depth.write = PVR_DEPTHWRITE_ENABLE;
     dst->gen.culling = PVR_CULLING_CCW;
-    dst->gen.strip_len = PVR_STRIP_LEN_2;
+    dst->gen.strip_len = PVR_STRIP_LEN_6;
     dst->fmt.modifier = true;
     dst->gen.modifier_mode = true;
     dst->txr.enable = false;
@@ -536,7 +536,7 @@ void pvr_poly_cxt_txr_mod(pvr_poly_cxt_t *dst, pvr_list_t list,
     dst->depth.comparison = PVR_DEPTHCMP_GREATER;
     dst->depth.write = PVR_DEPTHWRITE_ENABLE;
     dst->gen.culling = PVR_CULLING_CCW;
-    dst->gen.strip_len = PVR_STRIP_LEN_2;
+    dst->gen.strip_len = PVR_STRIP_LEN_6;
     dst->fmt.modifier = true;
     dst->gen.modifier_mode = true;
     dst->txr.enable = true;
