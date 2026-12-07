@@ -48,6 +48,8 @@
 #define MIE_UPLOAD_RETRY_DELAY_MS   5
 #define MIE_IO_RETRY_ATTEMPTS       8
 #define MIE_IO_RETRY_DELAY_MS       50
+/* 500 ms is not enough for a type 2 IO board to finish rebooting. */
+#define MIE_JVS_RESET_SETTLE_MS     750
 
 static maple_response_t *mie_io_retry(const void *req, int len);
 
@@ -447,27 +449,25 @@ out:
     return ok;
 }
 
-/* Broadcast JVS reset, then setaddr (retried until Maple ACK). */
+/* Broadcast JVS reset twice. A node still leaving reset can drop the first
+ * packet, so the spec sends it again and that second one is the reset it
+ * acts on. Then wait out the IO reboot before setaddr.
+ */
 static bool mie_z80_jvs_reset(void) {
     uint8_t reset_buf[12];
     uint8_t setaddr_buf[12];
-    int i;
 
     mie_build_jvs_reset(reset_buf);
     if(!mie_jvs_io_cmd(reset_buf, 3)) {
         return false;
     }
+    if(!mie_jvs_io_cmd(reset_buf, 3)) {
+        return false;
+    }
+    thd_sleep(MIE_JVS_RESET_SETTLE_MS);
 
     mie_build_jvs_setaddr(setaddr_buf);
-    for(i = 0; i < 50; i++) {
-        thd_sleep(20);
-
-        if(mie_jvs_io_cmd(setaddr_buf, 3)) {
-            return true;
-        }
-    }
-
-    return false;
+    return mie_jvs_io_cmd(setaddr_buf, 3);
 }
 
 static bool mie_fetch_has_func_check(maple_response_t *resp) {
