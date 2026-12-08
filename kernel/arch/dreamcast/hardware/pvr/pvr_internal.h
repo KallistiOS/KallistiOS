@@ -18,6 +18,7 @@
 
 #include <stdbool.h>
 #include <kos/sem.h>
+#include <dc/vblank.h>
 
 /**** State stuff ***************************************************/
 
@@ -202,7 +203,7 @@ typedef struct {
     size_t   opb_ovf_used_max;           // Maximum used OPB overflow space
 
     // Handle for the vblank interrupt
-    int     vbl_handle;
+    vblhnd_t    *vbl_handle;
 
     // Non-zero if FSAA was enabled at init time.
     int     fsaa;
