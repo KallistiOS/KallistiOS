@@ -33,37 +33,43 @@ enum {
 
 /** \brief  Obtain the nice value of a process, process group, or user.
 
-    In KOS we don't have a concept currently of any of these things, so
-    this is effectively a stub that will only return a value if requested
-    for the default/current id.
+    In KOS we map processes to threads, so this gets the priority
+    of a specified thread by its tid. The scale of the return is from -20
+    to 19, which is then scaled around 0 being `PRIO_DEFAULT`. The
+    which ID value must exist but does not change any behavior.
 
     \param  which   Which type of ID to get the nice value of.
-    \param  who     Only 0 is currently valid.
-    \retval 0       On success.
-    \retval -1      On error, errno will be set as appropriate.
+    \param  who     The tid of the thread to set priority of (0 for current).
+    \return         The priority of the thread between -20 and 19.
+    \retval -1      Error if errno set.
 
     \par    Error Conditions:
     \em     EINVAL - `which` was an invalid value.
-    \em     EINVAL - `who` was a value other than 0.
+    \em     ESRCH  - `who` was not found.
+
+    \sa     thd_get_prio
 */
 int getpriority(int which, id_t who);
 
 /** \brief  Sets the nice value of a process, process group, or user.
 
-    In KOS we don't have a concept currently of any of these things, so
-    this is effectively a stub that will only set a value if requested
-    for the default/current id. This also currently has no impact aside
-    from changing the return of `getpriority`.
+    In KOS we map processes to threads, so this adjusts the priority
+    of a specified thread by its tid. The scale of value is from -20
+    to 19, which is then scaled around 0 being `PRIO_DEFAULT`. The
+    which ID value must exist but does not change any behavior.
 
     \param  which   Which type of ID to set the nice value of.
-    \param  who     Only 0 is currently valid.
-    \param  value   nice value to set.
+    \param  who     The tid of the thread to set priority of (0 for current).
+    \param  value   Priority to set from -20 to 19, with 0 as PRIO_DEFAULT.
     \retval 0       On success.
     \retval -1      On error, errno will be set as appropriate.
 
     \par    Error Conditions:
     \em     EINVAL - `which` was an invalid value.
-    \em     EINVAL - `who` was a value other than 0.
+    \em     EINVAL - `value` was an invalid value.
+    \em     ESRCH  - `who` was not found.
+
+    \sa     thd_set_prio
 */
 int setpriority(int which, id_t who, int value);
 
