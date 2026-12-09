@@ -1,6 +1,6 @@
 diff --color -ruN newlib-4.6.0.20260123/newlib/configure.host newlib-4.6.0.20260123-kos/newlib/configure.host
---- newlib-4.6.0.20260123/newlib/configure.host	2024-02-10 09:30:58.772247624 -0600
-+++ newlib-4.6.0.20260123-kos/newlib/configure.host	2024-02-10 09:31:16.329331366 -0600
+--- newlib-4.6.0.20260123/newlib/configure.host	2026-12-07 21:10:46.050659650 -0500
++++ newlib-4.6.0.20260123-kos/newlib/configure.host	2026-12-07 21:18:44.322571100 -0500
 @@ -130,8 +130,7 @@
  	machine_dir=arc64
  	;;
@@ -11,15 +11,25 @@ diff --color -ruN newlib-4.6.0.20260123/newlib/configure.host newlib-4.6.0.20260
  	;;
    avr*)
  	newlib_cflags="${newlib_cflags} -DPREFER_SIZE_OVER_SPEED -mcall-prologues"
-@@ -326,6 +325,7 @@
+@@ -326,6 +325,8 @@
  	;;
    sh | sh64)
  	machine_dir=sh
-+	newlib_cflags="${newlib_cflags} -DREENTRANT_SYSCALLS_PROVIDED -DMALLOC_PROVIDED -DABORT_PROVIDED -DHAVE_FCNTL -ffunction-sections -fdata-sections"
++	newlib_cflags="${newlib_cflags} -DREENTRANT_SYSCALLS_PROVIDED -DMALLOC_PROVIDED -DABORT_PROVIDED -DHAVE_FCNTL -D_NO_GETCWD -D_NO_GETLOGIN -D_NO_GETPASS -D_NO_GETUT -D_NO_TTYNAME \
++	-DHAVE_OPENDIR -D_NO_EXECVE -D_NO_GLOB -D_NO_REGEX -D_NO_POSIX_SPAWN -D_NO_POPEN -D_NO_WORDEXP -ffunction-sections -fdata-sections"
  	;;
    sparc*)
  	libm_machine_dir=sparc
-@@ -823,7 +823,11 @@
+@@ -559,6 +560,8 @@
+ 	;;
+   sh*-*)
+ 	sys_dir=sh
++	unix_dir=unix
++	posix_dir=posix
+ 	;;
+   spu-*-*)
+ 	default_newlib_io_long_long="yes"
+@@ -823,7 +826,11 @@
  	default_newlib_io_long_long="yes"
  	newlib_cflags="${newlib_cflags} -DMISSING_SYSCALL_NAMES"
  	;;
