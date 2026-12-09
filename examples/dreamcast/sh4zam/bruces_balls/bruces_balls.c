@@ -72,8 +72,6 @@ static void cache_polygon_header(pvr_poly_hdr_t* poly_header) {
     shz_dcache_alloc_line(poly_header);
     // Initialize the polygon context for an untextured opaque polygon.
     pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
-    // Have the TA store our long strips in pieces of 6 triangles instead of the default 2.
-    cxt.gen.strip_len = PVR_STRIP_LEN_6;
     //! Compile the polygon context into a polygon header for use later.
     pvr_poly_compile(poly_header, &cxt);
 }

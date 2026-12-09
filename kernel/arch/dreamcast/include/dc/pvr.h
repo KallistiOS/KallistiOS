@@ -182,7 +182,7 @@ typedef struct {
         pvr_fog_type_t      fog_type2;      /**< \brief Fog type inside modifier */
         bool                color_clamp2;   /**< \brief Enable color clamping inside modifer */
         pvr_strip_len_t     strip_len;      /**< \brief Max triangles per strip piece stored by the TA
-                                                 (defaults to PVR_STRIP_LEN_2) */
+                                                 (defaults to PVR_STRIP_LEN_6) */
     } gen;                                  /**< \brief General parameters */
     struct {
         pvr_blend_mode_t    src;            /**< \brief Source blending mode outside modifier */
