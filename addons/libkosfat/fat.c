@@ -33,26 +33,49 @@ static void make_mru(fat_fs_t *fs, fat_cache_t **cache, int block) {
     cache[fs->cache_size - 1] = tmp;
 }
 
+/* bn is an absolute block number: the first FAT starts after the reserved
+   sectors. */
+static int fat_block_in_range(const fat_fs_t *fs, uint32_t bn) {
+    return bn >= fs->sb.reserved_sectors &&
+        bn < fs->sb.reserved_sectors + fs->sb.fat_size;
+}
 
 static int fat_fatblock_read_nc(fat_fs_t *fs, uint32_t bn, uint8_t *rv) {
-    if(fs->sb.fat_size <= bn)
+    if(!fat_block_in_range(fs, bn))
         return -EINVAL;
 
-    if(fs->dev->read_blocks(fs->dev, bn, 1, rv))
-        return -EIO;
+    /* Try to read from the first readable FAT. */
+    for(size_t i = 0; i < fs->sb.num_fats; ++i) {
+        if(!fs->dev->read_blocks(fs->dev, bn + i * fs->sb.fat_size, 1, rv))
+            return 0;
 
-    return 0;
+        dbglog(DBG_ERROR, "fat_fatblock_read_nc: Unable to read block %" PRIu32 \
+                           " from FAT copy %" PRIu8 "\n", bn, i);
+    }
+
+    return -EIO;
 }
 
 static int fat_fatblock_write_nc(fat_fs_t *fs, uint32_t bn,
                                  const uint8_t *blk) {
-    if(fs->sb.fat_size <= bn)
+    int fat_sync = 0;
+
+    if(!fat_block_in_range(fs, bn))
         return -EINVAL;
 
-    if(fs->dev->write_blocks(fs->dev, bn, 1, blk))
-        return -EIO;
+    /* Write out to all copies of the FAT. */
+    for(size_t i = 0; i < fs->sb.num_fats; ++i) {
+        if(!fs->dev->write_blocks(fs->dev, bn + i * fs->sb.fat_size, 1, blk)) {
+            fat_sync++;
+            continue;
+        }
 
-    return 0;
+        dbglog(DBG_ERROR, "fat_fatblock_write_nc: Unable to write block %" PRIu32 \
+                           " to FAT copy %" PRIu8 "\n", bn, i);
+    }
+
+    /* Return -EIO if all writes failed */
+    return fat_sync ? 0 : -EIO;
 }
 
 static uint8_t *fat_read_fatblock(fat_fs_t *fs, uint32_t block, int *err) {
