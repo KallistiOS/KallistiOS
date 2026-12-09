@@ -11,5 +11,5 @@
 
 int _getpid_r(struct _reent *re) {
     (void)re;
-    return KOS_PID;
+    return thd_get_id(NULL);
 }
