@@ -2,7 +2,7 @@
 
    hardware/g1ata.c
    Copyright (C) 2013, 2014, 2015 Lawrence Sebald
-   Copyright (C) 2015, 2023, 2024, 2025 Ruslan Rostovtsev
+   Copyright (C) 2015, 2023, 2024, 2025, 2026 Ruslan Rostovtsev
 */
 
 #include <errno.h>
@@ -174,6 +174,7 @@ static int initted = 0;
 static int devices = 0;
 static uint8_t dev_selected = 0x00;
 static uint8_t orig_dev = 0x00;
+static uint32_t g1_ata_status_poll_reg = G1_ATA_ALTSTATUS;
 
 /* Variables related to DMA. */
 static int dma_in_progress = 0;
@@ -187,14 +188,14 @@ static asic_evt_handler_entry_t old_dma_irq;
 extern semaphore_t _g1_ata_sem;
 
 #define g1_ata_wait_status(n) \
-    do {} while((IN8(G1_ATA_ALTSTATUS) & (n)))
+    do {} while((IN8(g1_ata_status_poll_reg) & (n)))
 
 #define g1_ata_wait_nbsy() g1_ata_wait_status(G1_ATA_SR_BSY)
 
 #define g1_ata_wait_bsydrq() g1_ata_wait_status(G1_ATA_SR_DRQ | G1_ATA_SR_BSY)
 
 #define g1_ata_wait_drdy() \
-    do {} while(!(IN8(G1_ATA_ALTSTATUS) & G1_ATA_SR_DRDY))
+    do {} while(!(IN8(g1_ata_status_poll_reg) & G1_ATA_SR_DRDY))
 
 static inline int use_lba28(uint64_t sector, size_t count) {
     return ((sector + count) < 0x0FFFFFFF) && (count <= ATA_MAX_SECTORS_LBA28);
@@ -321,7 +322,7 @@ uint8_t g1_ata_select_device(uint8_t dev) {
             if(g1_dma_in_progress())
                 return 0x0F;
 
-            if(IN8(G1_ATA_ALTSTATUS) & (G1_ATA_SR_DRQ | G1_ATA_SR_BSY))
+            if(IN8(g1_ata_status_poll_reg) & (G1_ATA_SR_DRQ | G1_ATA_SR_BSY))
                 return 0x0F;
         }
         else {
@@ -344,10 +345,10 @@ uint8_t g1_ata_select_device(uint8_t dev) {
 
 /* This one is an inline function since it needs to return something... */
 static inline int g1_ata_wait_drq(void) {
-    uint8_t val = IN8(G1_ATA_ALTSTATUS);
+    uint8_t val = IN8(g1_ata_status_poll_reg);
 
     while(!(val & G1_ATA_SR_DRQ) && !(val & (G1_ATA_SR_ERR | G1_ATA_SR_DF))) {
-        val = IN8(G1_ATA_ALTSTATUS);
+        val = IN8(g1_ata_status_poll_reg);
     }
 
     return (val & (G1_ATA_SR_ERR | G1_ATA_SR_DF)) ? -1 : 0;
@@ -454,7 +455,7 @@ int g1_ata_read_chs(uint16_t c, uint8_t h, uint8_t s, size_t count,
             if(g1_ata_wait_drq()) {
                 dbglog(DBG_KDEBUG, "g1_ata_read_chs: error reading CHS "
                        "%d, %d, %d of device: %02x\n", (int)c, (int)h, (int)s,
-                       IN8(G1_ATA_ALTSTATUS));
+                       IN8(g1_ata_status_poll_reg));
                 errno = EIO;
                 rv = -1;
                 goto out;
@@ -618,7 +619,7 @@ int g1_ata_read_lba(uint64_t sector, size_t count, void *buf) {
             /* Wait for data */
             if(g1_ata_wait_drq()) {
                 dbglog(DBG_KDEBUG, "g1_ata_read_lba: error reading sector %d "
-                       "of device: %02x\n", (int)sector, IN8(G1_ATA_ALTSTATUS));
+                       "of device: %02x\n", (int)sector, IN8(g1_ata_status_poll_reg));
                 errno = EIO;
                 rv = -1;
                 goto out;
@@ -1404,6 +1405,12 @@ int g1_ata_blockdev_for_device(int dma, kos_blockdev_t *rv) {
 int g1_ata_init(void) {
     if(initted)
         return 0;
+
+    /* On NAOMI, 0xA05F7018 is also COMM_CTRL, not only ATA ALTSTATUS/CTL.
+       Poll STATUS_REG instead so ATA and the COMM board can coexist. */
+    if(hardware_sys_mode(NULL) != HW_TYPE_RETAIL) {
+        g1_ata_status_poll_reg = G1_ATA_STATUS_REG;
+    }
 
     orig_dev = dev_selected = IN8(G1_ATA_DEVICE_SELECT);
 
