@@ -241,6 +241,9 @@ void  __weak_symbol arch_auto_shutdown(void) {
         KOS_INIT_FLAG_CALL(net_shutdown);
 
     snd_shutdown();
+    /* VMUFS joins its request and callback workers. Keep Maple and IRQs
+       available until any in-flight transfer has finished. */
+    KOS_INIT_FLAG_CALL(vmu_fs_shutdown);
     hardware_shutdown();
     /* XXX: We should investigate shrinking this irq_disabled
        time. Until then, all these shut downs happen with
@@ -254,7 +257,6 @@ void  __weak_symbol arch_auto_shutdown(void) {
     KOS_INIT_FLAG_CALL(library_shutdown);
 
     KOS_INIT_FLAG_CALL(fs_dcload_shutdown);
-    KOS_INIT_FLAG_CALL(vmu_fs_shutdown);
     if (!KOS_PLATFORM_IS_NAOMI)
         KOS_INIT_FLAG_CALL(fs_iso9660_shutdown);
 
