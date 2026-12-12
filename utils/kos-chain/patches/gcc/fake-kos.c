@@ -11,6 +11,9 @@
 
 __attribute__((weak)) unsigned long __kos_init_flags;
 
+/* Avoid -Wmissing-prototypes */
+int __fake_kos_fn(void);
+
 __attribute__((unused)) int __fake_kos_fn(void) {
     return -1;
 }
