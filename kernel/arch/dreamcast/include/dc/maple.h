@@ -4,6 +4,7 @@
    Copyright (C) 2002 Megan Potter
    Copyright (C) 2015 Lawrence Sebald
    Copyright (C) 2026 Ruslan Rostovtsev
+   Copyright (C) 2026 Joseph Black
 
    This new driver's design is based loosely on the LinuxDC maple
    bus driver.
@@ -250,12 +251,22 @@ typedef struct maple_devinfo {
     uint32_t  functions;              /**< \brief Function codes supported */
     uint32_t  function_data[3];       /**< \brief Additional data per function */
     uint8_t   area_code;              /**< \brief Region code */
-    uint8_t   connector_direction;    /**< \brief 0: UP (most controllers), 1: DOWN (lightgun, microphones) */
+    uint8_t   connector_direction;    /**< \brief Raw packed connection directions; use maple_dev_connection_direction() */
     char      product_name[30] __attribute__ ((nonstring));       /**< \brief Name of device */
     char      product_license[60] __attribute__ ((nonstring));    /**< \brief License statement */
     uint16_t  standby_power;          /**< \brief Power consumption (standby) */
     uint16_t  max_power;              /**< \brief Power consumption (max) */
 } maple_devinfo_t;
+
+/** \brief   Physical direction of a Maple connection.
+    \ingroup maple
+*/
+typedef enum maple_connection_direction {
+    MAPLE_CONNECTION_TOP = 0,     /**< \brief Top side. */
+    MAPLE_CONNECTION_BOTTOM = 1,  /**< \brief Bottom side. */
+    MAPLE_CONNECTION_LEFT = 2,    /**< \brief Left side. */
+    MAPLE_CONNECTION_RIGHT = 3    /**< \brief Right side. */
+} maple_connection_direction_t;
 
 /** \brief   Maple response frame structure.
     \ingroup maple
@@ -857,6 +868,49 @@ int maple_enum_count(void);
                             there.
 */
 maple_device_t *maple_enum_dev(int p, int u);
+
+/** \brief   Get a device function's descriptor in KOS capability-mask order.
+    \ingroup maple
+
+    Maple devices publish at most three function-data descriptors, ordered by
+    descending function-code bit. This helper performs that mapping and
+    validates that \p function contains exactly one function bit. The returned
+    word deliberately retains the stored order used by existing public masks
+    such as CONT_CAPABILITY_*; byte-oriented descriptors must be decoded with
+    explicit shifts or a byte swap.
+
+    \param  dev             Device whose descriptor should be queried.
+    \param  function        Exactly one MAPLE_FUNC_* value.
+    \param  data            Receives the descriptor in the stored word order
+                            used by public Maple capability masks. Byte-field
+                            protocols may need an explicit byte swap before
+                            decoding individual fields.
+    \retval true            The function has a published descriptor.
+    \retval false           Invalid arguments, unsupported function, or the
+                            function lies beyond the three published words.
+*/
+bool maple_dev_function_data(const maple_device_t *dev, uint32_t function,
+                             uint32_t *data);
+
+/** \brief   Decode a device's physical connection direction.
+    \ingroup maple
+
+    The Maple device-info response overloads one byte with two encodings. For a
+    root device, two two-bit fields describe its first and second expansion
+    sockets. For an attached device, a one-hot low nibble describes the side by
+    which that device is attached; only connection zero exists in that form.
+
+    \param  dev             Device whose connection metadata should be decoded.
+    \param  connection      Root socket index (zero or one), or zero for an
+                            attached device's own orientation.
+    \param  direction       Receives the decoded physical direction.
+    \retval true            The requested direction was present and valid.
+    \retval false           Invalid arguments, an unavailable connection, or
+                            malformed attached-device direction bits.
+*/
+bool maple_dev_connection_direction(const maple_device_t *dev,
+                                    unsigned int connection,
+                                    maple_connection_direction_t *direction);
 
 /** \brief   Get the Nth device of the requested type (where N is zero-indexed).
     \ingroup maple

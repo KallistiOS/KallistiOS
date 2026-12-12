@@ -220,6 +220,8 @@ maple_driver_detach
 maple_driver_foreach
 maple_enum_count
 maple_enum_dev
+maple_dev_function_data
+maple_dev_connection_direction
 maple_enum_type
 maple_dev_status
 maple_queue_frame
