@@ -25,6 +25,9 @@ $(build_gcc_pass2): logdir
           MAKEINFO=missing \
           CC="$(CC) -std=gnu17" \
           CXX="$(CXX) -std=gnu++14" \
+          CFLAGS_FOR_TARGET="$(CFLAGS_FOR_TARGET) -isystem $(kos_base)/include" \
+          CXXFLAGS_FOR_TARGET="$(CXXFLAGS_FOR_TARGET) -isystem $(kos_base)/include" \
+          CPPFLAGS_FOR_TARGET="$(CPPFLAGS_FOR_TARGET) -isystem $(kos_base)/include" \
           $(static_flag) \
           $(to_log)
 	$(MAKE) $(jobs_arg) -C $(build) DESTDIR=$(DESTDIR) $(to_log)

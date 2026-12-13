@@ -45,12 +45,3 @@ fixup-newlib-apply: fixup-newlib-init
 	cp $(kos_base)/include/sys/dirent.h $(newlib_inc)/sys
 # KOS machine/time.h defines _POSIX_TIMERS & co.
 	cp $(kos_base)/include/machine/time.h $(newlib_inc)/machine
-ifndef MINGW32
-	ln -nsf $(kos_base)/include/kos $(newlib_inc)
-else
-# Under MinGW/MSYS or MinGW-w64/MSYS2, the ln tool is not efficient, so it's
-# better to do a simple copy. Please keep that in mind when upgrading
-# KallistiOS or your toolchain!
-	cp -r $(kos_base)/include/kos $(newlib_inc)
-	touch $(fixup_newlib_stamp)
-endif
