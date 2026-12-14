@@ -13,7 +13,7 @@ rm-elf:
 	-rm -f $(TARGET) romdisk.*
 
 $(TARGET): $(OBJS)
-	kos-cc -o $(TARGET) $(OBJS) -lpng -lz
+	kos-cc -o $(TARGET) $(OBJS) -limageload -lpng -lz
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)
