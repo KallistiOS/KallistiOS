@@ -4,6 +4,21 @@ Copyright (C) 2012-2019 Lawrence Sebald
 Copyright (C) 2024-2026 Donald Haase  
 Copyright (C) 2025 Eric Fradella  
 
+RELEASE NOTES for 2.2.3
+-----------------------
+
+The last and largest patch release of v2.2. This collects ~60 PRs worth of bugs.
+The network stack and BBA driver has had many changes that fixed serious
+long standing bugs, while improving performance substantially. The core vfs
+system has had substantial bug fixes as well, with most focusing on improved
+reliability in multithreaded situations.
+
+Aside from bugs, this will be the first release version to support the new
+kos-ports system. The new system should substantially improve compatibility
+with cmake and autotools based projects, removing many custom header locations,
+and avoiding custom build systems. If you cannot update to the new kos-ports,
+the latest of the previous system can be found at kos-ports tag v2.2.2.
+
 RELEASE NOTES for 2.2.2
 -----------------------
 
