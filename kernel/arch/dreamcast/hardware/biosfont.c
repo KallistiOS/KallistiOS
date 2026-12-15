@@ -16,6 +16,7 @@
 #include <dc/video.h>
 #include <dc/biosfont.h>
 #include <dc/syscalls.h>
+#include "syscall_font_internal.h"
 
 #include <kos/dbglog.h>
 #include <kos/thread.h>
@@ -82,17 +83,8 @@ uint32_t bfont_set_background_color(uint32_t c) {
     return rv;
 }
 
-static int bfont_lock(void *d) {
-    (void)d;
-
-    return syscall_font_lock() == 0;
-}
-
 int lock_bfont(void) {
-    /* Just make sure no outside system took the lock */
-    thd_poll(bfont_lock, NULL, 0);
-
-    return 0;
+    return syscall_font_lock_wait();
 }
 
 int unlock_bfont(void) {

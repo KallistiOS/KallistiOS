@@ -21,6 +21,7 @@
 #include <dc/memory.h>
 
 #include "gdb_internal.h"
+#include "../hardware/g1_bus.h"
 
 #define MEM_AREA_BIOS_BASE      0x80000000  /* P1, 2MB boot ROM */
 #define MEM_AREA_BIOS_SIZE      0x00200000
@@ -28,6 +29,12 @@
 #define MEM_AREA_FLASH_SIZE     0x00020000
 #define MEM_AREA_FIRMWARE_BASE  MEM_AREA_BIOS_BASE
 #define MEM_AREA_FIRMWARE_SIZE  (MEM_AREA_BIOS_SIZE + MEM_AREA_FLASH_SIZE)
+
+static bool is_firmware_address(uintptr_t addr) {
+    uintptr_t normalized = (addr & MEM_AREA_CACHE_MASK) | MEM_AREA_P1_BASE;
+    return normalized >= MEM_AREA_FIRMWARE_BASE &&
+           normalized < MEM_AREA_FIRMWARE_BASE + MEM_AREA_FIRMWARE_SIZE;
+}
 
 /* Returns whether one address is valid for a GDB memory access. */
 static bool is_valid_memory_address(uintptr_t addr, bool is_write) {
@@ -39,8 +46,7 @@ static bool is_valid_memory_address(uintptr_t addr, bool is_write) {
     if(arch_valid_address(normalized) || arch_valid_text_address(normalized))
         return true;
 
-    if(!is_write && normalized >= MEM_AREA_FIRMWARE_BASE &&
-            normalized < MEM_AREA_FIRMWARE_BASE + MEM_AREA_FIRMWARE_SIZE)
+    if(!is_write && is_firmware_address(addr))
         return true;
 
     return false;
@@ -59,6 +65,34 @@ static bool is_valid_memory_range(uint32_t addr, uint32_t len, bool is_write) {
 
     return is_valid_memory_address(addr, is_write) &&
            is_valid_memory_address(end_addr, is_write);
+}
+
+/* GDB may have stopped the current GD-DMA owner, so never wait here. */
+static int gdb_claim_firmware_read(uint32_t addr, uint32_t len) {
+#ifdef __NAOMI__
+    (void)addr;
+    (void)len;
+    return 0;
+#else
+    if(!len || !(is_firmware_address(addr) || is_firmware_address(addr + len - 1)))
+        return 0;
+
+    if(g1_bus_rom_lock(false) < 0) {
+        gdb_error_with_code_str(GDB_EMEM_BUS, "G1 unavailable for firmware read");
+        return -1;
+    }
+
+    return 1;
+#endif
+}
+
+static void gdb_release_firmware_read(int firmware) {
+#ifndef __NAOMI__
+    if(firmware)
+        g1_bus_rom_unlock();
+#else
+    (void)firmware;
+#endif
 }
 
 /* Appends one byte to an RSP binary reply, escaping framing characters. */
@@ -126,7 +160,12 @@ void gdb_handle_read_mem(char *ptr) {
         return;
     }
 
+    int firmware = gdb_claim_firmware_read(addr, len);
+    if(firmware < 0)
+        return;
+
     gdb_mem_to_hex((const char *)addr, remcom_out_buffer, len);
+    gdb_release_firmware_read(firmware);
 }
 
 /*
@@ -201,6 +240,10 @@ void gdb_handle_read_mem_binary(char *ptr) {
         return;
     }
 
+    int firmware = gdb_claim_firmware_read(addr, len);
+    if(firmware < 0)
+        return;
+
     src = (const unsigned char *)addr;
 
     /* 'x' reply must begin with a literal 'b' before the binary payload */
@@ -208,6 +251,7 @@ void gdb_handle_read_mem_binary(char *ptr) {
 
     for(uint32_t i = 0; i < len; ++i) {
         if((size_t)(out - remcom_out_buffer) > BUFMAX - 3u) {
+            gdb_release_firmware_read(firmware);
             gdb_error_with_code_str(GDB_EMEM_SIZE, "x: response too large");
             return;
         }
@@ -215,6 +259,7 @@ void gdb_handle_read_mem_binary(char *ptr) {
         out = append_escaped_binary_byte(out, src[i]);
     }
 
+    gdb_release_firmware_read(firmware);
     *out = '\0';
 }
 

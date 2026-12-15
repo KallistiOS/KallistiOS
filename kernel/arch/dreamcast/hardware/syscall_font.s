@@ -8,15 +8,18 @@
 ! Assembly code for font system calls
 !
     .text
-    .globl _syscall_font_address
-    .globl _syscall_font_lock
-    .globl _syscall_font_unlock
+    .globl _syscall_font_address_raw
+    .hidden _syscall_font_address_raw
+    .globl _syscall_font_lock_raw
+    .hidden _syscall_font_lock_raw
+    .globl _syscall_font_unlock_raw
+    .hidden _syscall_font_unlock_raw
 
 !
-! uint8_t *syscall_font_address(void);
+! uint8_t *syscall_font_address_raw(void);
 !
     .align 2
-_syscall_font_address:
+_syscall_font_address_raw:
     mov.l  syscall_font, r0
     mov.l  @r0, r0
     jmp	   @r0
@@ -26,10 +29,10 @@ _syscall_font_address:
     nop
 
 !
-! int syscall_font_lock(void);
+! int syscall_font_lock_raw(void);
 !
     .align 2
-_syscall_font_lock:
+_syscall_font_lock_raw:
     mov.l  syscall_font, r0
     mov.l  @r0, r0
     jmp	   @r0
@@ -39,10 +42,10 @@ _syscall_font_lock:
     nop
 
 !
-! void syscall_font_unlock(void);
+! void syscall_font_unlock_raw(void);
 !
     .align 2
-_syscall_font_unlock:
+_syscall_font_unlock_raw:
     mov.l  syscall_font, r0
     mov.l  @r0, r0
     jmp	   @r0

@@ -5,10 +5,120 @@
    Copyright (C) 2024 Andy Barajas
 */
 
+#include <errno.h>
 #include <stdio.h>
 
 #include <dc/syscalls.h>
 #include <dc/memory.h>
+
+#include <kos/irq.h>
+#include <kos/thread.h>
+
+#include "g1_bus.h"
+#include "syscall_font_internal.h"
+
+uint8_t *syscall_font_address_raw(void);
+int syscall_font_lock_raw(void);
+void syscall_font_unlock_raw(void);
+
+#ifndef __NAOMI__
+static kthread_t *font_owner;
+static bool font_locked;
+
+bool syscall_font_owned_by_current(void) {
+    irq_disable_scoped();
+    return font_locked && !irq_inside_int() && font_owner == thd_get_current();
+}
+
+/* Firmware vectors are admitted only in thread or masked boot context.
+   Preserve the busy error when an interrupt preempted a G1 owner. */
+static int firmware_rom_lock(bool wait) {
+    if(syscall_font_owned_by_current()) {
+        errno = EDEADLK;
+        return -1;
+    }
+
+    if(g1_bus_rom_lock(wait) < 0)
+        return -1;
+    if(irq_inside_int()) {
+        g1_bus_rom_unlock();
+        errno = EPERM;
+        return -1;
+    }
+
+    return 0;
+}
+
+static int font_lock(bool wait) {
+    if(firmware_rom_lock(wait) < 0)
+        return -1;
+
+    irq_disable_scoped();
+    if(syscall_font_lock_raw() != 0) {
+        g1_bus_rom_unlock();
+        errno = EBUSY;
+        return -1;
+    }
+
+    font_owner = thd_get_current();
+    font_locked = true;
+    return 0;
+}
+
+int syscall_font_lock(void) {
+    return font_lock(false);
+}
+
+int syscall_font_lock_wait(void) {
+    while(font_lock(true) < 0) {
+        if(errno != EBUSY || !g1_bus_rom_can_wait())
+            return -1;
+        thd_sleep(1);
+    }
+
+    return 0;
+}
+
+void syscall_font_unlock(void) {
+    irq_disable_scoped();
+    if(!syscall_font_owned_by_current()) {
+        errno = EPERM;
+        return;
+    }
+
+    syscall_font_unlock_raw();
+    font_locked = false;
+    font_owner = NULL;
+    g1_bus_rom_unlock();
+}
+
+uint8_t *syscall_font_address(void) {
+    bool owned = syscall_font_owned_by_current();
+    if(!owned && firmware_rom_lock(true) < 0)
+        return NULL;
+
+    irq_disable_scoped();
+    uint8_t *address = syscall_font_address_raw();
+    if(!owned)
+        g1_bus_rom_unlock();
+    if(!address)
+        errno = EIO;
+    return address;
+}
+#else
+/* NAOMI does not link the Dreamcast G1 owner. Retain the raw firmware ABI. */
+int syscall_font_lock(void) {
+    return syscall_font_lock_raw();
+}
+
+void syscall_font_unlock(void) {
+    syscall_font_unlock_raw();
+}
+
+uint8_t *syscall_font_address(void) {
+    return syscall_font_address_raw();
+}
+#endif
 
 /*
     This module along with syscall_font.s contains functions for accessing 
@@ -79,6 +189,7 @@
 /* SYSTEM functions */
 #define FUNC_SYSTEM_RESET           -1
 #define FUNC_SYSTEM_BIOS_MENU       1
+#define FUNC_SYSTEM_DISC_CHECK      2
 #define FUNC_SYSTEM_CD_MENU         3
 
 /* A param we submit when functions have unused variables */
@@ -98,61 +209,100 @@
 /* Sets a value of a specified 'type' */
 #define MAKE_SYSCALL_SET(vec, func, r4, r5, r6, result, type) do { \
     uintptr_t *syscall_ptr = (uintptr_t *)(vec); \
-    type (*syscall)() = (type (*)())(*syscall_ptr); \
-    result = syscall((r4), (r5), (r6), (func)); \
+    type (*bios_call)(uintptr_t, uintptr_t, uintptr_t, uintptr_t) = \
+        (type (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))(*syscall_ptr); \
+    result = bios_call((uintptr_t)(r4), (uintptr_t)(r5), \
+                       (uintptr_t)(r6), (uintptr_t)(func)); \
 } while(0)
 
 /* Returns an int */
 #define MAKE_SYSCALL_INT(vec, func, r4, r5, r6) do { \
     uintptr_t *syscall_ptr = (uintptr_t *)(vec); \
-    int (*syscall)() = (int (*)())(*syscall_ptr); \
-    return syscall((r4), (r5), (r6), (func)); \
+    int (*bios_call)(uintptr_t, uintptr_t, uintptr_t, uintptr_t) = \
+        (int (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))(*syscall_ptr); \
+    return bios_call((uintptr_t)(r4), (uintptr_t)(r5), \
+                     (uintptr_t)(r6), (uintptr_t)(func)); \
 } while(0)
 
 /* Returns nothing */
 #define MAKE_SYSCALL_VOID(vec, func, r4, r5, r6) do { \
     uintptr_t *syscall_ptr = (uintptr_t *)(vec); \
-    void (*syscall)() = (void (*)())(*syscall_ptr); \
-    syscall((r4), (r5), (r6), (func)); \
+    void (*bios_call)(uintptr_t, uintptr_t, uintptr_t, uintptr_t) = \
+        (void (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))(*syscall_ptr); \
+    bios_call((uintptr_t)(r4), (uintptr_t)(r5), \
+              (uintptr_t)(r6), (uintptr_t)(func)); \
 } while(0)
 
+static int firmware_rom_call(uintptr_t vector, unsigned int function,
+                             uintptr_t first, uintptr_t second,
+                             uintptr_t third) {
+    int result;
+
+#ifndef __NAOMI__
+    if(firmware_rom_lock(true) < 0)
+        return -1;
+    irq_disable_scoped();
+#endif
+    MAKE_SYSCALL_SET(vector, function, first, second, third, result, int);
+#ifndef __NAOMI__
+    g1_bus_rom_unlock();
+#endif
+    return result;
+}
+
 void syscall_sysinfo_init(void) {
-    MAKE_SYSCALL_VOID(VEC_SYSINFO, FUNC_SYSINFO_INIT, 
-        PARAM_NA, PARAM_NA, PARAM_NA);
+#ifndef __NAOMI__
+    if(firmware_rom_lock(true) < 0)
+        return;
+    irq_disable_scoped();
+#endif
+    MAKE_SYSCALL_VOID(VEC_SYSINFO, FUNC_SYSINFO_INIT,
+                      PARAM_NA, PARAM_NA, PARAM_NA);
+#ifndef __NAOMI__
+    g1_bus_rom_unlock();
+#endif
 }
 
 int syscall_sysinfo_icon(uint32_t icon, uint8_t *dest) {
-    MAKE_SYSCALL_INT(VEC_SYSINFO, FUNC_SYSINFO_ICON, 
-        icon, dest, PARAM_NA);
+    return firmware_rom_call(VEC_SYSINFO, FUNC_SYSINFO_ICON,
+                             icon, (uintptr_t)dest, PARAM_NA);
 }
 
 uint64_t syscall_sysinfo_id(void) {
     uint64_t *id = NULL;
 
-    MAKE_SYSCALL_SET(VEC_SYSINFO, FUNC_SYSINFO_ID, 
-        PARAM_NA, PARAM_NA, PARAM_NA, id, uint64_t *);
-
-    return (id != NULL) ? *id : 0;
+#ifndef __NAOMI__
+    if(firmware_rom_lock(true) < 0)
+        return 0;
+    irq_disable_scoped();
+#endif
+    MAKE_SYSCALL_SET(VEC_SYSINFO, FUNC_SYSINFO_ID,
+                     PARAM_NA, PARAM_NA, PARAM_NA, id, uint64_t *);
+    uint64_t result = id ? *id : 0;
+#ifndef __NAOMI__
+    g1_bus_rom_unlock();
+#endif
+    return result;
 }
 
 int syscall_flashrom_info(uint32_t part, void *info) {
-    MAKE_SYSCALL_INT(VEC_FLASHROM, FUNC_FLASHROM_INFO, 
-        part, info, PARAM_NA);
+    return firmware_rom_call(VEC_FLASHROM, FUNC_FLASHROM_INFO,
+                             part, (uintptr_t)info, PARAM_NA);
 }
 
 int syscall_flashrom_read(uint32_t pos, void *dest, size_t n) {
-    MAKE_SYSCALL_INT(VEC_FLASHROM, FUNC_FLASHROM_READ, 
-        pos, dest, n);
+    return firmware_rom_call(VEC_FLASHROM, FUNC_FLASHROM_READ,
+                             pos, (uintptr_t)dest, n);
 }
 
 int syscall_flashrom_write(uint32_t pos, const void *src, size_t n) {
-    MAKE_SYSCALL_INT(VEC_FLASHROM, FUNC_FLASHROM_WRITE, 
-        pos, src, n);
+    return firmware_rom_call(VEC_FLASHROM, FUNC_FLASHROM_WRITE,
+                             pos, (uintptr_t)src, n);
 }
 
 int syscall_flashrom_delete(uint32_t pos) {
-    MAKE_SYSCALL_INT(VEC_FLASHROM, FUNC_FLASHROM_DELETE, 
-        pos, PARAM_NA, PARAM_NA);
+    return firmware_rom_call(VEC_FLASHROM, FUNC_FLASHROM_DELETE,
+                             pos, PARAM_NA, PARAM_NA);
 }
 
 void syscall_gdrom_init(void) {
@@ -242,6 +392,11 @@ int syscall_misc_setvector(uint32_t super, uintptr_t handler) {
 /* Function pointer type definition for system call functions. */
 typedef void (*system_func)(int) __noreturn;
 
+int syscall_system_disc_check(void) {
+    int (*system)(int) = (int (*)(int))(*((uintptr_t *) VEC_SYSTEM));
+    return system(FUNC_SYSTEM_DISC_CHECK);
+}
+
 void syscall_system_reset(void) {
     system_func system = (system_func)(*((uintptr_t *) VEC_SYSTEM));
     system(FUNC_SYSTEM_RESET);
@@ -256,4 +411,3 @@ void syscall_system_cd_menu(void) {
     system_func system = (system_func)(*((uintptr_t *) VEC_SYSTEM));
     system(FUNC_SYSTEM_CD_MENU);
 }
-
