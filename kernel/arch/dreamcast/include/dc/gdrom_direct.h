@@ -536,6 +536,22 @@ int gdrom_direct_get_session(uint8_t session,
                              uint32_t timeout,
                              gdrom_direct_result_t *result);
 
+/** \brief Open a bounded sector range on the direct transport.
+
+    This is the direct SPI constructor for the common
+    \ref cdrom_sector_range_t interface. Opening allocates only KOS
+    bookkeeping and does not access the drive or BIOS command server. Reads,
+    preseek, and staged streaming retain the supplied exact cooked-sector type.
+
+    \param start_fad       First absolute frame address, at least 150.
+    \param sector_count    Required nonzero number of sectors.
+    \param sector_type     Mode-1 or Mode-2 Form-1 cooked sectors.
+    \return                A new range, or `NULL` with errno set.
+*/
+cdrom_sector_range_t *gdrom_direct_sector_range_open(
+    uint32_t start_fad, size_t sector_count,
+    gdrom_direct_sector_type_t sector_type);
+
 /** \brief Read cooked or raw sectors through the direct PIO transport.
 
     This experimental operation issues bounded SPI `CD_READ` commands without the

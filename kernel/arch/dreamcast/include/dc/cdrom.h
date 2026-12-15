@@ -615,6 +615,131 @@ int cdrom_stream_session_try_destroy(cdrom_stream_session_t *session);
 
 /** @} */
 
+/** \defgroup cdrom_sector_ranges Bounded raw-disc sector ranges
+    \brief Seekable FAD windows over the BIOS or direct transport.
+    \ingroup gdrom
+
+    A sector range is a KOS-owned, seekable view of a fixed sequence of cooked
+    2,048-byte disc sectors. It provides the useful behavior of opening a raw
+    disc range without importing a filesystem handle, caller work area, or
+    global current operation. One read, preseek, or stream may own a range at a
+    time; unrelated ranges still share the normal request queue.
+
+    @{ */
+
+/** \brief Opaque bounded raw-disc sector range. */
+typedef struct cdrom_sector_range cdrom_sector_range_t;
+
+/** \brief Immutable geometry and current cursor of a sector range. */
+typedef struct cdrom_sector_range_info {
+    cdrom_request_backend_t backend; /**< \brief BIOS or direct transport. */
+    uint32_t start_fad;              /**< \brief First absolute frame address. */
+    size_t sector_count;             /**< \brief Total sectors in the range. */
+    size_t position;                 /**< \brief Current sector offset. */
+} cdrom_sector_range_info_t;
+
+/** \brief Open a bounded Mode-1 range on the direct transport.
+
+    Uses 2,048-byte Mode-1 sectors, independent of the legacy BIOS sector-size
+    setting and `/cd` backend selection. This allocates bookkeeping only and
+    does not access the drive. There is no automatic BIOS fallback.
+    Use \ref gdrom_direct_sector_range_open for Mode-2 Form-1, or
+    \ref cdrom_bios_sector_range_open for explicit BIOS access.
+
+    \param start_fad       First absolute frame address, at least 150.
+    \param sector_count    Required nonzero number of sectors.
+    \return                A new range, or NULL with errno set.
+*/
+cdrom_sector_range_t *cdrom_sector_range_open(
+    uint32_t start_fad, size_t sector_count);
+
+/** \brief Explicitly open a bounded 2,048-byte-sector range on the BIOS transport.
+
+    This operation allocates only KOS bookkeeping and does not access the
+    drive. The range is inclusive of `start_fad` and contains exactly
+    `sector_count` sectors.
+
+    \param start_fad       First absolute frame address, at least 150.
+    \param sector_count    Required nonzero number of sectors.
+    \return                A new range, or `NULL` with errno set.
+*/
+cdrom_sector_range_t *cdrom_bios_sector_range_open(
+    uint32_t start_fad, size_t sector_count);
+
+/** \brief Close an idle sector range.
+
+    \retval 0              The range was closed.
+    \retval -1             An operation still owns the range (`EBUSY`).
+*/
+int cdrom_sector_range_close(cdrom_sector_range_t *range);
+
+/** \brief Copy a range's backend, geometry, and current cursor. */
+int cdrom_sector_range_get_info(
+    cdrom_sector_range_t *range, cdrom_sector_range_info_t *info);
+
+/** \brief Seek the range cursor in units of 2,048-byte sectors.
+
+    Positions beyond the range are clamped to its end. Seeking before its
+    start fails. An active read, preseek, or stream makes this return `EBUSY`.
+
+    \return                New sector offset, or -1 with errno set.
+*/
+int64_t cdrom_sector_range_seek(
+    cdrom_sector_range_t *range, int64_t offset, int whence);
+
+/** \brief Return the current sector offset, or -1 with errno set. */
+int64_t cdrom_sector_range_tell(cdrom_sector_range_t *range);
+
+/** \brief Report whether the cursor is at the end of the range. */
+int cdrom_sector_range_eof(cdrom_sector_range_t *range, bool *eof);
+
+/** \brief Read cooked sectors synchronously from the current cursor.
+
+    The request is clipped at the range end and advances the cursor by the
+    number of sectors returned. The destination may be unaligned; KOS uses a
+    bounded aligned workspace when necessary. Physical commands are limited
+    to 16 sectors and yield G1 between chunks. `timeout` is a required nonzero
+    deadline for a nonempty logical read; a zero-sector read does no I/O.
+
+    \return                Number of sectors read, zero at EOF, or -1.
+*/
+ssize_t cdrom_sector_range_read(
+    cdrom_sector_range_t *range, void *buffer, size_t sector_count,
+    uint32_t timeout);
+
+/** \brief Read cooked sectors asynchronously from the current cursor.
+
+    The destination must be 32-byte aligned and remain untouched until the
+    returned request is terminal. Large reads use bounded 16-sector DMA
+    commands and requeue between chunks. A successful request advances the
+    cursor atomically; cancellation, timeout, or error leaves it unchanged,
+    while the request status still identifies any valid completed prefix.
+    A nonempty read requires a nonzero timeout.
+
+    \return                A request, or `NULL` with errno set.
+*/
+cdrom_request_t *cdrom_sector_range_read_async(
+    cdrom_sector_range_t *range, void *buffer, size_t sector_count,
+    uint32_t timeout, cdrom_request_callback_t callback,
+    void *callback_data);
+
+/** \brief Queue a pickup preseek for the range's current cursor. */
+cdrom_request_t *cdrom_sector_range_preseek_async(
+    cdrom_sector_range_t *range, uint32_t timeout,
+    cdrom_request_callback_t callback, void *callback_data);
+
+/** \brief Start staged read-ahead at the range's current cursor.
+
+    The requested count is clipped to the range end. Completed staged payload
+    advances the cursor even if the session later terminates through cancel,
+    timeout, or error, matching ordinary ISO staged-stream accounting.
+*/
+cdrom_stream_session_t *cdrom_sector_range_stream_start(
+    cdrom_sector_range_t *range, size_t sector_count,
+    uint32_t start_timeout, uint32_t idle_timeout);
+
+/** @} */
+
 /** \brief    Set the sector size for read sectors.
     \ingroup  gdrom
 
