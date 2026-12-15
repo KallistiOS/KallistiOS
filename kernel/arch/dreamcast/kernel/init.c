@@ -206,7 +206,8 @@ int  __weak_symbol arch_auto_init(void) {
     KOS_INIT_FLAG_CALL(fs_romdisk_init);  /* Romdisk */
     KOS_INIT_FLAG_CALL(fs_rnd_init);      /* /dev/urandom etc. */
 
-    hardware_periph_init();     /* DC peripheral init */
+    if(hardware_periph_init() < 0)
+        arch_panic("Peripheral initialization failed");
 
     if(!KOS_INIT_FLAG_CALL(fs_romdisk_mount_builtin))
         KOS_INIT_FLAG_CALL(fs_romdisk_mount_builtin_legacy);

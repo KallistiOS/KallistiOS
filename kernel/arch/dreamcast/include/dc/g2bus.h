@@ -4,6 +4,7 @@
    Copyright (C) 2002 Megan Potter
    Copyright (C) 2023 Andy Barajas
    Copyright (C) 2024 Ruslan Rostovtsev
+   Copyright (C) 2026 Joseph Black
 
 */
 
@@ -27,6 +28,7 @@
 
     \author Megan Potter
     \author Andy Barajas
+    \author Joseph Black
 */
 
 #ifndef __DC_G2BUS_H
@@ -36,6 +38,8 @@
 __BEGIN_DECLS
 
 #include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
 #include <kos/irq.h>
 
 #include <dc/fifo.h>
@@ -87,9 +91,41 @@ __BEGIN_DECLS
 */
 typedef void (*g2_dma_callback_t)(void *data);
 
-/** \brief  Perform a DMA transfer between SH-4 RAM and G2 Bus
+/** \brief State of a G2 DMA channel. */
+typedef enum g2_dma_state {
+    G2_DMA_STATE_IDLE = 0,   /**< No transfer has been submitted. */
+    G2_DMA_STATE_RUNNING,    /**< Transfer is active. */
+    G2_DMA_STATE_SUSPENDED,  /**< Transfer has been explicitly suspended. */
+    G2_DMA_STATE_COMPLETE,   /**< Most recent transfer completed. */
+    G2_DMA_STATE_CANCELLED   /**< Most recent transfer was cancelled. */
+} g2_dma_state_t;
 
-    This function copies a block of data between SH-4 RAM and G2 Bus via DMA.
+/** \brief Root-bus memory region used by a G2 DMA operation. */
+typedef enum g2_dma_root_region {
+    G2_DMA_ROOT_INVALID = 0,  /**< No valid root-bus endpoint. */
+    G2_DMA_ROOT_SYSTEM_RAM,  /**< SH-4 system RAM. */
+    G2_DMA_ROOT_VRAM_64,     /**< PVR RAM through its 64-bit aperture. */
+    G2_DMA_ROOT_VRAM_32      /**< PVR RAM through its 32-bit aperture. */
+} g2_dma_root_region_t;
+
+/** \brief Coherent status snapshot for one G2 DMA channel. */
+typedef struct g2_dma_status {
+    uint32_t channel;          /**< G2 DMA channel number. */
+    g2_dma_state_t state;      /**< Current software-visible state. */
+    size_t requested_bytes;    /**< Size submitted for the current operation. */
+    size_t remaining_bytes;    /**< Hardware-reported bytes remaining. */
+    uint64_t sequence;         /**< Sequence number of the current operation. */
+    uint64_t completions;      /**< Successfully completed operations. */
+    uint64_t cancellations;    /**< Cancelled operations. */
+    int result;                /**< Zero or the errno value for the result. */
+    bool callback_pending;     /**< Completion callback has not run yet. */
+    g2_dma_root_region_t root_region; /**< Classified root-bus endpoint. */
+} g2_dma_status_t;
+
+/** \brief  Perform a DMA transfer between root-bus memory and G2 Bus
+
+    This function copies a block of data between system RAM or PVR RAM and a
+    G2 Bus endpoint via DMA.
     You specify the direction of the copy (SH4TOG2BUS/G2BUSTOSH4). There are all
     kinds of constraints that must be fulfilled to actually do this, so
     make sure to read all the fine print with the parameter list.
@@ -97,10 +133,36 @@ typedef void (*g2_dma_callback_t)(void *data);
     If a callback is specified, it will be called in an interrupt context, so
     keep that in mind in writing the callback.
 
-    \param  sh4             Where to copy from/to. Must be 32-byte aligned.
+    Cacheable system-RAM source ranges are written back before DMA. Cacheable
+    system-RAM destination ranges are invalidated before submission and again
+    after the engine reaches a terminal state. PVR RAM is not passed through
+    the SH-4 data cache. When the MMU is enabled, the root-bus range
+    must use a direct P1 or P2 alias; translated P0/P3 mappings are rejected
+    because a single G2 DMA operation cannot represent a non-contiguous span.
+    The G2 endpoint is a bus address rather than an SH-4 virtual mapping, so a
+    physical G2 address or its ordinary P1/P2/P3 alias remains valid with the
+    MMU enabled. The external span must stay within G2 bus Area 0 or Area 5.
+
+    Buffers and callback data remain borrowed until completion or successful
+    cancellation. A failed wait does not release buffer ownership. Async
+    callback chaining is supported even before an earlier waiter resumes:
+    that waiter retains its own generation's result. A second blocking submit
+    is rejected with `EBUSY` until the earlier waiter returns.
+
+    An endpoint inside bridge SRAM must be wholly contained in a live lease
+    obtained from the \ref system_gaps API. The DMA channel claims that lease
+    until completion or cancellation, excluding a simultaneous direct disc
+    DMA to the same storage.
+
+    \warning The caller must exclude simultaneous PVR rendering or other DMA
+             that touches the selected PVR RAM range. G2 DMA channels share
+             bus bandwidth and do not establish ownership of PVR resources.
+
+    \param  sh4             System-RAM or PVR-RAM source/destination. Must be
+                            32-byte aligned and large enough for \p length.
     \param  g2bus           Where to copy from/to. Must be 32-byte aligned.
-    \param  length          The number of bytes to copy. Must be a multiple of
-                            32.
+    \param  length          Nonzero number of bytes to copy. Must be a multiple
+                            of 32; invalid sizes are rejected, not rounded.
     \param  block           Non-zero if you want the function to block until the
                             DMA completes.
     \param  callback        A function to call upon completion of the DMA.
@@ -113,25 +175,106 @@ typedef void (*g2_dma_callback_t)(void *data);
     \retval -1              On failure. Sets errno as appropriate.
 
     \par    Error Conditions:
+    \em     ENODEV - G2 DMA support is not initialized \n
     \em     EINPROGRESS - DMA already in progress \n
-    \em     EFAULT - sh4 and/or g2bus is not 32-byte aligned \n
-    \em     EINVAL - Invalid g2chn
-    \em     EIO - I/O error
+    \em     EBUSY - another caller still owns the blocking wait slot \n
+    \em     EFAULT - address alignment, range, or alias is invalid \n
+    \em     EINVAL - invalid channel, direction, or transfer length \n
+    \em     EPERM - blocking submission from interrupt context \n
+    \em     EIO - terminal state could not be reconciled
 
 */
 int g2_dma_transfer(void *sh4, void *g2bus, size_t length, uint32_t block,
                     g2_dma_callback_t callback, void *cbdata,
                     uint32_t dir, uint32_t mode, uint32_t g2chn, uint32_t sh4chn);
 
+/** \brief Copy a coherent G2 DMA channel status snapshot.
+
+    This function does not service or advance the transfer. Progress is driven
+    by the DMA engine and its completion interrupt. The output is zeroed before
+    validation when it is non-NULL. `callback_pending` can remain true after
+    the transfer reaches `G2_DMA_STATE_COMPLETE`, because the terminal state is
+    published before the interrupt-context callback runs.
+
+    \retval 0               Status copied.
+    \retval -1              Invalid channel or output pointer; errno is set.
+*/
+int g2_dma_get_status(uint32_t channel, g2_dma_status_t *status);
+
+/** \brief Wait for the active G2 DMA operation to reach a terminal state.
+
+    A timeout of zero waits indefinitely. This function is only valid in
+    ordinary thread context. One explicit waiter is allowed per active channel;
+    a transfer submitted with `block` already owns that wait role. Once a
+    channel is terminal, any caller may inspect or wait on the result without
+    consuming it.
+
+    A timeout abandons only this wait, not the transfer. Shutdown returns
+    `EBUSY` while a waiter has not returned, including after it is signaled.
+    Chained completions cannot overwrite the result reserved for this waiter.
+
+    \retval 0               Operation completed successfully.
+    \retval -1              No operation, timeout, cancellation, or error.
+*/
+int g2_dma_wait(uint32_t channel, uint32_t timeout);
+
+/** \brief Suspend an active G2 DMA channel.
+
+    \retval 0               Channel entered the suspended state.
+    \retval -1              Invalid/uninitialized channel, or no running
+                            operation; `errno` is set appropriately.
+*/
+int g2_dma_suspend(uint32_t channel);
+
+/** \brief Resume a G2 DMA channel suspended by \ref g2_dma_suspend.
+
+    \retval 0               Channel resumed.
+    \retval -1              Invalid/uninitialized channel, or no suspended
+                            operation; `errno` is set appropriately.
+*/
+int g2_dma_resume(uint32_t channel);
+
+/** \brief Cancel the active G2 DMA operation.
+
+    Cancellation requests that the channel stop, then checks its busy bit.
+    Success means the engine reports idle; it publishes cancellation and wakes
+    a blocking or timed waiter. If hardware still reports busy, `EBUSY` leaves
+    the transfer, buffers, callback and any SRAM claim owned. Retry later or
+    wait for normal completion. There is no unbounded polling in this call.
+    A completion callback is not invoked for a cancelled transfer.
+
+    \retval 0               Active transfer cancelled.
+    \retval -1              Invalid/uninitialized channel, or no active
+                            transfer, or stop is not yet acknowledged (`EBUSY`);
+                            `errno` is set appropriately.
+*/
+int g2_dma_cancel(uint32_t channel);
+
 /** \brief  Initialize DMA support.
 
     This function sets up the DMA support for transfers to/from the G2 Bus.
+    It must be called from ordinary thread context. Concurrent lifecycle
+    changes are rejected rather than exposing partially initialized channels.
 
-    \retval 0               On success (no error conditions defined).
+    \retval 0               On success.
+    \retval -1              Initialization failed; `errno` is set.
+
+    \par    Error Conditions:
+    \em     EBUSY - initialization or shutdown is already in progress \n
+    \em     EPERM - called from interrupt context
 */
 int g2_dma_init(void);
 
-/** \brief  Shutdown DMA support. */
+/** \brief  Shutdown DMA support.
+
+    This function must be called from ordinary thread context. A call made
+    from interrupt context is ignored and sets `errno` to `EPERM`. A call that
+    races another lifecycle operation is ignored and sets `errno` to `EBUSY`.
+    Shutdown also refuses unconsumed waiters or a channel which still reports
+    busy after a stop request. It remains initialized with event claims and
+    semaphores intact for retry; channels stopped earlier in that attempt stay
+    cancelled. Stop/join users before global hardware/ASIC teardown.
+*/
 void g2_dma_shutdown(void);
 
 /** \brief  G2 context
@@ -140,34 +283,46 @@ void g2_dma_shutdown(void);
     is used in with g2_lock() and g2_unlock().
 */
 typedef struct {
-    irq_mask_t irq_state;    /** \brief IRQ state when entering a G2 critical block */
+    irq_mask_t irq_state;    /**< IRQ state on entry. */
+    uint32_t dma_suspend[4];  /**< Exact per-channel suspend-register state. */
 } g2_ctx_t;
 
-/* Internal constants to access suspend registers for G2 DMA. They are not meant for
-   user-code use. */
+/* Internal register access boundary. The indirection keeps the inline lock
+   semantics testable without changing production MMIO behavior. */
 /** \cond */
-#define G2_DMA_SUSPEND_SPU     (*((volatile uint32_t *)0xa05f781C))
-#define G2_DMA_SUSPEND_BBA     (*((volatile uint32_t *)0xa05f783C))
-#define G2_DMA_SUSPEND_CH2     (*((volatile uint32_t *)0xa05f785C))
+#define G2_DMA_SUSPEND_ADDR(channel) \
+    (UINT32_C(0xa05f781c) + (uint32_t)(channel) * UINT32_C(0x20))
+#ifndef G2_DMA_SUSPEND_READ
+#define G2_DMA_SUSPEND_READ(channel) \
+    (*((volatile uint32_t *)G2_DMA_SUSPEND_ADDR(channel)))
+#define __G2_DMA_SUSPEND_READ_LOCAL
+#endif
+#ifndef G2_DMA_SUSPEND_WRITE
+#define G2_DMA_SUSPEND_WRITE(channel, value) \
+    (*((volatile uint32_t *)G2_DMA_SUSPEND_ADDR(channel)) = (value))
+#define __G2_DMA_SUSPEND_WRITE_LOCAL
+#endif
 /** \endcond */
 
 /** \brief  Disable IRQs and G2 DMA
 
     This function makes the following g2_read_*()/g2_write_*() functions atomic
-    by disabling IRQs and G2 DMA and storing their states. Pass the context
-    created by this function to g2_unlock() to re-enable IRQs and G2 DMA.
+    by disabling IRQs, preserving all four DMA suspend registers, suspending
+    every channel, and draining the FIFO. Pass the returned context to
+    g2_unlock() to restore the exact prior state.
 
     \return                 The context containing the IRQ and G2 DMA states.
 */
 static inline g2_ctx_t g2_lock(void) {
     g2_ctx_t ctx;
+    uint32_t channel;
 
     ctx.irq_state = irq_disable();
 
-    /* Suspend any G2 DMA */
-    G2_DMA_SUSPEND_SPU = 1;
-    G2_DMA_SUSPEND_BBA = 1;
-    G2_DMA_SUSPEND_CH2 = 1;
+    for(channel = 0; channel < 4; ++channel) {
+        ctx.dma_suspend[channel] = G2_DMA_SUSPEND_READ(channel);
+        G2_DMA_SUSPEND_WRITE(channel, 1);
+    }
 
     while(FIFO_STATUS & (FIFO_SH4 | FIFO_G2));
 
@@ -182,10 +337,11 @@ static inline g2_ctx_t g2_lock(void) {
     \param  ctx             The context containing IRQ and G2 DMA states.
 */
 static inline void g2_unlock(g2_ctx_t ctx) {
-    /* Restore suspended G2 DMA */
-    G2_DMA_SUSPEND_SPU = 0;
-    G2_DMA_SUSPEND_BBA = 0;
-    G2_DMA_SUSPEND_CH2 = 0;
+    uint32_t channel;
+
+    /* Preserve each DMA owner's pre-existing suspend state. */
+    for(channel = 0; channel < 4; ++channel)
+        G2_DMA_SUSPEND_WRITE(channel, ctx.dma_suspend[channel]);
 
     irq_restore(ctx.irq_state);
 }
@@ -210,9 +366,15 @@ static inline void __g2_scoped_cleanup(g2_ctx_t *state) {
 */
 #define g2_lock_scoped() __g2_lock_scoped(__LINE__)
 
-#undef G2_DMA_SUSPEND_SPU
-#undef G2_DMA_SUSPEND_BBA
-#undef G2_DMA_SUSPEND_CH2
+#ifdef __G2_DMA_SUSPEND_READ_LOCAL
+#undef G2_DMA_SUSPEND_READ
+#undef __G2_DMA_SUSPEND_READ_LOCAL
+#endif
+#ifdef __G2_DMA_SUSPEND_WRITE_LOCAL
+#undef G2_DMA_SUSPEND_WRITE
+#undef __G2_DMA_SUSPEND_WRITE_LOCAL
+#endif
+#undef G2_DMA_SUSPEND_ADDR
 
 /** \brief  Read one byte from G2.
 
@@ -392,4 +554,3 @@ void g2_fifo_wait(void);
 __END_DECLS
 
 #endif  /* __DC_G2BUS_H */
-

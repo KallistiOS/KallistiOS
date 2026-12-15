@@ -6,6 +6,7 @@
 # be needing something in here.
 
 include kos.h
+include dc/gaps.h
 
 # G1 Bus
 g1_dma_in_progress
@@ -76,3 +77,13 @@ flashrom_write
 flashrom_delete
 flashrom_get_syscfg
 flashrom_get_region
+
+bba_probe
+gaps_acquire
+gaps_get_role
+gaps_probe
+gaps_release
+gaps_sram_alloc
+gaps_sram_free
+gaps_sram_get_info
+gaps_sram_reserve

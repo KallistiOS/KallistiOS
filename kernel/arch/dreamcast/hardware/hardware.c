@@ -18,6 +18,7 @@
 #include <dc/net/lan_adapter.h>
 #include <dc/net/w5500_adapter.h>
 #include <dc/vblank.h>
+#include "g2dma_internal.h"
 
 static int initted = 0;
 static uint32_t sysmode;
@@ -67,7 +68,8 @@ KOS_INIT_FLAG_WEAK(cdrom_shutdown, true);
 int hardware_periph_init(void) {
     /* Init sound */
     spu_init();
-    g2_dma_init();
+    if(g2_dma_init() < 0)
+        return -1;
 
     if(!KOS_PLATFORM_IS_NAOMI) {
         /* Init CD-ROM.. NOTE: NO GD-ROM SUPPORT. ONLY CDs/CDRs. */
@@ -98,7 +100,10 @@ void hardware_shutdown(void) {
             KOS_INIT_FLAG_CALL(maple_shutdown);
             if(!KOS_PLATFORM_IS_NAOMI)
                 KOS_INIT_FLAG_CALL(cdrom_shutdown);
-            g2_dma_shutdown();
+            /* Never remove the ASIC route or clear wave RAM under live DMA. */
+            if(g2_dma_shutdown_checked() < 0)
+                for(;;)
+                    arch_sleep();
             spu_shutdown();
             vid_shutdown();
             __fallthrough;
