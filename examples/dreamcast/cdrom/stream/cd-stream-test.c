@@ -3,7 +3,7 @@
    cd-stream-test.c
    Copyright (C) 2025 Ruslan Rostovtsev
 
-   This example program simply shows how CD streams works.
+   Demonstrate BIOS PIO and DMA streaming.
 */
 
 #include <stdio.h>
@@ -60,22 +60,22 @@ static int cd_stream_test(uint32_t lba, uint8_t *buffer, size_t size, bool dma) 
     char *stream_name = (!dma ? "PIO" : "DMA");
 
     dbglog(DBG_INFO, "Start %s stream.\n", stream_name);
-    rs = cdrom_stream_start(lba, size / 2048, dma);
+    rs = cdrom_bios_stream_start(lba, size / 2048, dma);
 
     if (rs != ERR_OK) {
         dbglog(DBG_ERROR, "Failed to start stream for %s.\n", stream_name);
         return -1;
     }
 
-    cdrom_stream_set_callback(cd_stream_callback, (void *)&cb_count);
-    rs = cdrom_stream_request(buffer, size / 2, 1);
+    cdrom_bios_stream_set_callback(cd_stream_callback, (void *)&cb_count);
+    rs = cdrom_bios_stream_request(buffer, size / 2, 1);
 
     if (rs != ERR_OK) {
         dbglog(DBG_ERROR, "Failed to request %s transfer.\n", stream_name);
         return -1;
     }
 
-    rs = cdrom_stream_progress(&cur_size);
+    rs = cdrom_bios_stream_progress(&cur_size);
 
     if (rs != 0 || cur_size != (size / 2)) {
         dbglog(DBG_ERROR, "Failed to check %s transfer: rs=%d sz=%d\n",
@@ -83,14 +83,14 @@ static int cd_stream_test(uint32_t lba, uint8_t *buffer, size_t size, bool dma) 
         return -1;
     }
 
-    rs = cdrom_stream_request(buffer + (size / 2), size / 2, 1);
+    rs = cdrom_bios_stream_request(buffer + (size / 2), size / 2, 1);
 
     if (rs != ERR_OK) {
         dbglog(DBG_ERROR, "Failed to request %s transfer.\n", stream_name);
         return -1;
     }
 
-    rs = cdrom_stream_progress(&cur_size);
+    rs = cdrom_bios_stream_progress(&cur_size);
 
     if (rs != 0 || cur_size != 0) {
         dbglog(DBG_ERROR, "Failed to check %s transfer: rs=%d sz=%d\n",
@@ -98,7 +98,7 @@ static int cd_stream_test(uint32_t lba, uint8_t *buffer, size_t size, bool dma) 
         return -1;
     }
 
-    rs = cdrom_stream_stop(false);
+    rs = cdrom_bios_stream_stop(false);
 
     if (rs != ERR_OK) {
         dbglog(DBG_ERROR, "Failed to stop %s stream.\n", stream_name);
@@ -150,7 +150,7 @@ int main(int argc, char *argv[]) {
     dbgio_dev_select("fb");
     dbglog(DBG_INFO, "CD-ROM stream test.\n\n");
 
-    rs = cdrom_read_toc(&toc, 0);
+    rs = cdrom_bios_read_toc(&toc, 0);
 
     if (rs != ERR_OK) {
         dbglog(DBG_ERROR, "No disc present.\n");
@@ -202,13 +202,13 @@ int main(int argc, char *argv[]) {
         */
         dcache_purge_range((uintptr_t)dma_buf, BUFFER_SIZE);
 
-        rs = cdrom_read_sectors_ex(dma_buf, lba,
+        rs = cdrom_bios_read_sectors_ex(dma_buf, lba,
             BUFFER_SIZE >> 11, true);
     }
     else {
         dbglog(DBG_INFO, "Read PIO data.\n");
         memset(pio_buf, 0xee, BUFFER_SIZE);
-        rs = cdrom_read_sectors_ex(pio_buf, lba,
+        rs = cdrom_bios_read_sectors_ex(pio_buf, lba,
             BUFFER_SIZE >> 11, false);
     }
 

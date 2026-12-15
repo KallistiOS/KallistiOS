@@ -25,6 +25,7 @@ __BEGIN_DECLS
 #include <dc/asic.h>
 #include <dc/biosfont.h>
 #include <dc/cdrom.h>
+#include <dc/gdrom_direct.h>
 #include <dc/dmac.h>
 #include <dc/fb_console.h>
 #include <dc/flashrom.h>

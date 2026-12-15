@@ -9,7 +9,8 @@ OBJS = hardware.o
 
 # BIOS services
 ifneq ($(KOS_SUBARCH), naomi)
-	OBJS += biosfont.o cdrom.o flashrom.o g1_bus.o gaps.o gdrom_spi.o
+	OBJS += biosfont.o cdrom.o flashrom.o g1_bus.o gaps.o gdrom_spi.o \
+		cdrom_request.o gdrom_direct.o
 endif
 
 # System Calls
@@ -45,3 +46,7 @@ ifneq ($(KOS_SUBARCH), naomi)
 endif
 
 include $(KOS_BASE)/Makefile.prefab
+
+gdrom_direct.o: KOS_CFLAGS += -I$(KOS_BASE)/kernel/arch/dreamcast/include/dc/sound
+gdrom_direct.o: gdrom_aica_load.inc gdrom_aica_reservation.inc gdrom_aica_poll.h gdrom_dma_destination.h \
+	../sound/snd_mem_reservation.h

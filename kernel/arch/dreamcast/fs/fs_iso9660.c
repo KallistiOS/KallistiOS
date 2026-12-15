@@ -276,7 +276,7 @@ static int bread_cache(cache_block_t **cache, uint32_t sector) {
     // dbglog(DBG_DEBUG, "Stream stop for %s read\n", cache == icache ? "cached" : "inode");
 
     /* Load the requested block */
-    j = cdrom_read_sectors_ex(cache[i]->data, sector + 150, 1, true);
+    j = cdrom_bios_read_sectors_ex(cache[i]->data, sector + 150, 1, true);
 
     if(j != ERR_OK) {
         //dbglog(DBG_ERROR, "fs_iso9660: can't read_sectors for %d: %d\n",
@@ -339,12 +339,12 @@ static int init_percd(void) {
     iso_reset_locked();
 
     /* Locate the root session */
-    if((i = cdrom_reinit()) != 0) {
-        dbglog(DBG_ERROR, "fs_iso9660:init_percd: cdrom_reinit returned %d\n", i);
+    if((i = cdrom_bios_reinit()) != 0) {
+        dbglog(DBG_ERROR, "fs_iso9660:init_percd: cdrom_bios_reinit returned %d\n", i);
         return -1;
     }
 
-    if((i = cdrom_read_toc(&toc, false)) != 0)
+    if((i = cdrom_bios_read_toc(&toc, false)) != 0)
         return i;
 
     if(!(session_base = cdrom_locate_data_track(&toc)))
@@ -602,7 +602,7 @@ static inline void iso_break_all(void) {
 /* Abort the current stream. */
 static inline void iso_abort_stream(void) {
     if(stream_fd) {
-        cdrom_stream_stop(false);
+        cdrom_bios_stream_stop(false);
         stream_fd->stream_part = 0;
         stream_fd = NULL;
     }
@@ -678,7 +678,7 @@ static int iso_close(void * h) {
 }
 
 static int iso_stream_done(size_t *remain_size) {
-    return cdrom_stream_progress(remain_size) != 1;
+    return cdrom_bios_stream_progress(remain_size) != 1;
 }
 
 /* Read from a file */
@@ -733,12 +733,12 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
 
             if(stream_fd == fd) {
                 toread &= ~31;
-                c = cdrom_stream_request(outbuf, toread, 1);
+                c = cdrom_bios_stream_request(outbuf, toread, 1);
 
                 if(c) {
                     goto read_error;
                 }
-                cdrom_stream_progress(&remain_size);
+                cdrom_bios_stream_progress(&remain_size);
                 // dbglog(DBG_DEBUG, "Stream request: read=%d remain=%d out=%p fd=%p\n",
                 //         toread, remain_size, outbuf, fd);
             }
@@ -752,7 +752,7 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
                     iso_abort_stream();
                     // dbglog(DBG_DEBUG, "Stream stop for file fd: %p -> %p\n", stream_fd, fd);
                 }
-                c = cdrom_stream_start(sector + 150, req_size / 2048, true);
+                c = cdrom_bios_stream_start(sector + 150, req_size / 2048, true);
 
                 if(c) {
                     goto read_loop;
@@ -763,12 +763,12 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
                 //     sector + 150, req_size / 2048, fd);
 
                 toread &= ~31;
-                c = cdrom_stream_request(outbuf, toread, 1);
+                c = cdrom_bios_stream_request(outbuf, toread, 1);
 
                 if(c) {
                     goto read_error;
                 }
-                cdrom_stream_progress(&remain_size);
+                cdrom_bios_stream_progress(&remain_size);
                 // dbglog(DBG_DEBUG, "Stream request: read=%d remain=%d out=%p fd=%p\n",
                 //         toread, remain_size, outbuf, fd);
             }
@@ -786,7 +786,7 @@ static ssize_t iso_read(void *h, void *buf, size_t bytes) {
 
             toread = (toread > thissect) ? thissect : toread;
 
-            c = cdrom_stream_request(fd->stream_data, 32, 0);
+            c = cdrom_bios_stream_request(fd->stream_data, 32, 0);
             if(c) {
                 goto read_error;
             }
@@ -814,7 +814,7 @@ read_loop:
             /* Round it off to an even sector count. */
             thissect = toread / 2048;
             toread = thissect * 2048;
-            c = cdrom_read_sectors_ex(outbuf, sector + 150, thissect, true);
+            c = cdrom_bios_read_sectors_ex(outbuf, sector + 150, thissect, true);
 
             if(c) {
                 goto read_error;
@@ -1100,7 +1100,7 @@ static void iso_vblank(uint32_t evt, void *data) {
 
     /* Get the status. This may fail if a CD operation is in
        progress in the foreground. */
-    if(cdrom_get_status(&status, &disc_type) < 0)
+    if(cdrom_bios_get_status(&status, &disc_type) < 0)
         return;
 
     if(iso_last_status != status) {
