@@ -1856,7 +1856,7 @@ static int net_tcp_getsockname(net_socket_t *hnd, struct sockaddr *name,
             sock->local_addr.sin6_addr.__s6_addr.__s6_addr32[3];
         realaddr.sin_port = sock->local_addr.sin6_port;
 
-        if(*name_len <= sizeof(struct sockaddr_in)) {
+        if(*name_len < sizeof(struct sockaddr_in)) {
             /* Passed in a structure not big enough so truncate*/
             memcpy(name, &realaddr, *name_len);
         } else {
@@ -1873,7 +1873,7 @@ static int net_tcp_getsockname(net_socket_t *hnd, struct sockaddr *name,
         realaddr6.sin6_addr = sock->local_addr.sin6_addr;
         realaddr6.sin6_port = sock->local_addr.sin6_port;
 
-        if(*name_len <= sizeof(struct sockaddr_in6)) {
+        if(*name_len < sizeof(struct sockaddr_in6)) {
             /* Passed in a structure not big enough */
             memcpy(name, &realaddr6, *name_len);
         } else {
@@ -1941,30 +1941,30 @@ static int net_tcp_getpeername(net_socket_t *hnd, struct sockaddr *name, socklen
             sock->remote_addr.sin6_addr.__s6_addr.__s6_addr32[3];
         realaddr.sin_port = sock->remote_addr.sin6_port;
 
-        if(*name_len <= sizeof(struct sockaddr_in)) {
-            /* Passed in a structure not big enough so truncate*/
+        if(*name_len < sizeof(struct sockaddr_in)) {
+            /* Passed in a structure not big enough, so truncate */
             memcpy(name, &realaddr, *name_len);
-            errno = ENOBUFS;
         } else {
             memcpy(name, &realaddr, sizeof(struct sockaddr_in));
-            *name_len = sizeof(struct sockaddr_in);
-            goto ret_success;
         }
+
+        *name_len = sizeof(struct sockaddr_in);
+        goto ret_success;
     } else if(sock->domain == AF_INET6) {
         memset(&realaddr6, 0, sizeof(struct sockaddr_in6));
         realaddr6.sin6_family = AF_INET6;
         realaddr6.sin6_addr = sock->remote_addr.sin6_addr;
         realaddr6.sin6_port = sock->remote_addr.sin6_port;
 
-        if(*name_len <= sizeof(struct sockaddr_in6)) {
-            /* Passed in a structure not big enough */
+        if(*name_len < sizeof(struct sockaddr_in6)) {
+            /* Passed in a structure not big enough, so truncate */
             memcpy(name, &realaddr6, *name_len);
-            errno = ENOBUFS;
         } else {
             memcpy(name, &realaddr6, sizeof(struct sockaddr_in6));
-            *name_len = sizeof(struct sockaddr_in6);
-            goto ret_success;
         }
+
+        *name_len = sizeof(struct sockaddr_in6);
+        goto ret_success;
     }
 
     mutex_unlock(&sock->mutex);
