@@ -21,12 +21,10 @@
 #ifndef __DC_VMU_PKG_H
 #define __DC_VMU_PKG_H
 
-#include <stddef.h>
-#include <stdint.h>
+#include <kos/cdefs.h>
+__BEGIN_DECLS
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <stdint.h>
 
 /** \defgroup   vmu_package     Header Package
     \brief                      API for Managing VMU File Headers
@@ -155,8 +153,6 @@ int vmu_pkg_parse(uint8_t *data, size_t data_size, vmu_pkg_t *pkg);
 */
 int vmu_pkg_load_icon(vmu_pkg_t *pkg, const char *icon_fn);
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 
 #endif  /* __DC_VMU_PKG_H */

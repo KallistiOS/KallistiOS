@@ -15,13 +15,13 @@
 
 #include "vmufs_internal.h"
 
-#define FAT_ENTRIES (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
-#define DIR_ENTRIES (VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t) * \
+#define FAT_ENTRIES (VMU_BLOCK_SIZE / sizeof(uint16_t))
+#define DIR_ENTRIES (VMU_BLOCK_SIZE / sizeof(vmu_dir_t) * \
                      VMUFS_STANDARD_DIR_BLOCKS)
 
 static bool active_entry(const vmu_dir_t *entry) {
-    return entry->filetype == VMUFS_FILETYPE_DATA ||
-           entry->filetype == VMUFS_FILETYPE_GAME;
+    return entry->filetype == VMU_FILE_DATA ||
+           entry->filetype == VMU_FILE_GAME;
 }
 
 static int append_step(vmufs_defrag_schedule_t *schedule,
@@ -61,7 +61,7 @@ static int apply_move(const vmu_root_t *root, uint16_t *fat,
 
     for(size_t i = 0; i < block_count; ++i) {
         if(targets[i] >= root->blk_cnt ||
-           fat[targets[i]] != VMUFS_FAT_FREE) {
+           fat[targets[i]] != VMU_FAT_UNALLOCATED) {
             errno = EILSEQ;
             return -1;
         }
@@ -70,7 +70,7 @@ static int apply_move(const vmu_root_t *root, uint16_t *fat,
     vmufs_chain_release(fat, old_blocks, block_count);
     for(size_t i = 0; i < block_count; ++i) {
         fat[targets[i]] = i + 1u < block_count ?
-            targets[i + 1u] : VMUFS_FAT_EOF;
+            targets[i + 1u] : VMU_FAT_LAST_IN_FILE;
     }
     entry->firstblk = targets[0];
 
@@ -127,7 +127,7 @@ static int first_blocker(const vmu_root_t *root,
         return -1;
 
     for(size_t i = 0; i < final_entry->filesize; ++i) {
-        if(current_fat[targets[i]] != VMUFS_FAT_FREE) {
+        if(current_fat[targets[i]] != VMU_FAT_UNALLOCATED) {
             if(owners[targets[i]] == SIZE_MAX ||
                owners[targets[i]] > INT_MAX) {
                 errno = EILSEQ;
@@ -223,7 +223,7 @@ int vmufs_defrag_schedule_build(const vmu_root_t *root,
         return -1;
     }
 
-    entry_count = root->dir_size * VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t);
+    entry_count = root->dir_size * VMU_BLOCK_SIZE / sizeof(vmu_dir_t);
     if(entry_count > DIR_ENTRIES || directory_entries < entry_count) {
         errno = EINVAL;
         return -1;
@@ -275,7 +275,7 @@ int vmufs_defrag_schedule_build(const vmu_root_t *root,
                                    FAT_ENTRIES) < 0)
                 goto out;
             for(size_t i = 0; i < final_directory[entry].filesize; ++i)
-                available &= current_fat[targets[i]] == VMUFS_FAT_FREE;
+                available &= current_fat[targets[i]] == VMU_FAT_UNALLOCATED;
             if(!available)
                 continue;
 
@@ -298,8 +298,8 @@ int vmufs_defrag_schedule_build(const vmu_root_t *root,
             size_t selected;
 
             for(size_t block = 0; block < root->blk_cnt; ++block) {
-                if(current_fat[block] == VMUFS_FAT_FREE &&
-                   plan->fat[block] == VMUFS_FAT_FREE)
+                if(current_fat[block] == VMU_FAT_UNALLOCATED &&
+                   plan->fat[block] == VMU_FAT_UNALLOCATED)
                     scratch[scratch_count++] = (uint16_t)block;
             }
 

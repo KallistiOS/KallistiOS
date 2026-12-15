@@ -16,7 +16,7 @@
 #define VMUFS_NO_OWNER SIZE_MAX
 #define VMUFS_NO_ENTRY SIZE_MAX
 
-_Static_assert(sizeof(vmu_root_t) == VMUFS_BLOCK_SIZE,
+_Static_assert(sizeof(vmu_root_t) == VMU_BLOCK_SIZE,
                "vmu_root_t must describe one VMU block");
 _Static_assert(sizeof(vmu_dir_t) == 32,
                "vmu_dir_t must describe one directory entry");
@@ -60,7 +60,7 @@ int vmufs_root_validate_at(const vmu_root_t *root, size_t card_blocks,
 
     /* KOS currently transfers one complete FAT block per operation. Refuse a
        larger geometry instead of allocating it and silently using only block 0. */
-    if(root->fat_size != 1 || root->blk_cnt > VMUFS_BLOCK_SIZE / sizeof(uint16_t)) {
+    if(root->fat_size != 1 || root->blk_cnt > VMU_BLOCK_SIZE / sizeof(uint16_t)) {
         errno = ENOTSUP;
         return -1;
     }
@@ -95,7 +95,7 @@ size_t vmufs_fat_free_executable(const vmu_root_t *root,
     if(!root || !fat || fat_entries < root->blk_cnt)
         return 0;
 
-    while(count < root->blk_cnt && fat[count] == VMUFS_FAT_FREE)
+    while(count < root->blk_cnt && fat[count] == VMU_FAT_UNALLOCATED)
         ++count;
 
     return count;
@@ -145,7 +145,7 @@ int vmufs_validate_at(const vmu_root_t *root, size_t card_blocks,
         return -1;
     }
 
-    required_dir_entries = root->dir_size * VMUFS_BLOCK_SIZE /
+    required_dir_entries = root->dir_size * VMU_BLOCK_SIZE /
                            sizeof(vmu_dir_t);
 
     if(fat_entries < root->blk_cnt || dir_entries < required_dir_entries) {
@@ -178,8 +178,8 @@ int vmufs_validate_at(const vmu_root_t *root, size_t card_blocks,
 
         result->file_count++;
 
-        if(dir[i].filetype != VMUFS_FILETYPE_DATA &&
-           dir[i].filetype != VMUFS_FILETYPE_GAME) {
+        if(dir[i].filetype != VMU_FILE_DATA &&
+           dir[i].filetype != VMU_FILE_GAME) {
             record_error(result, VMUFS_VALIDATION_BAD_FILE_TYPE,
                          i, dir[i].firstblk);
         }
@@ -214,7 +214,7 @@ int vmufs_validate_at(const vmu_root_t *root, size_t card_blocks,
 
             if(block >= root->blk_cnt) {
                 vmufs_validation_error_t error =
-                    block == VMUFS_FAT_FREE || block == VMUFS_FAT_EOF ?
+                    block == VMU_FAT_UNALLOCATED || block == VMU_FAT_LAST_IN_FILE ?
                     VMUFS_VALIDATION_CHAIN_EARLY_END :
                     VMUFS_VALIDATION_CHAIN_OUT_OF_RANGE;
                 record_error(result, error, i, block);
@@ -241,13 +241,13 @@ int vmufs_validate_at(const vmu_root_t *root, size_t card_blocks,
             next = fat[block];
 
             if(step + 1u == dir[i].filesize) {
-                if(next != VMUFS_FAT_EOF) {
+                if(next != VMU_FAT_LAST_IN_FILE) {
                     record_error(result, VMUFS_VALIDATION_CHAIN_TOO_LONG,
                                  i, block);
                     chain_ok = false;
                 }
             }
-            else if(next == VMUFS_FAT_FREE || next == VMUFS_FAT_EOF) {
+            else if(next == VMU_FAT_UNALLOCATED || next == VMU_FAT_LAST_IN_FILE) {
                 record_error(result, VMUFS_VALIDATION_CHAIN_EARLY_END,
                              i, block);
                 chain_ok = false;
@@ -261,7 +261,7 @@ int vmufs_validate_at(const vmu_root_t *root, size_t card_blocks,
     }
 
     for(size_t block = 0; block < root->blk_cnt; ++block) {
-        if(fat[block] == VMUFS_FAT_FREE) {
+        if(fat[block] == VMU_FAT_UNALLOCATED) {
             result->free_blocks++;
         }
         else {

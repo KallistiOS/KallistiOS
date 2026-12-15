@@ -28,7 +28,7 @@
 #include "vmufs_internal.h"
 
 #define VMUFS_REQUEST_MAX_FILENAMES \
-    (VMUFS_STANDARD_CARD_BLOCKS * VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t))
+    (VMUFS_STANDARD_CARD_BLOCKS * VMU_BLOCK_SIZE / sizeof(vmu_dir_t))
 
 struct vmufs_request {
     STAILQ_ENTRY(vmufs_request) entry;
@@ -767,7 +767,7 @@ vmufs_request_t *vmufs_format_async(
     vmufs_format_mode_t mode, vmufs_request_callback_t callback,
     void *callback_data) {
     vmu_root_t root;
-    uint16_t fat[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t fat[VMU_BLOCK_SIZE / sizeof(uint16_t)];
 
     if(vmufs_format_build(options, &root, fat,
                           sizeof(fat) / sizeof(fat[0])) < 0)

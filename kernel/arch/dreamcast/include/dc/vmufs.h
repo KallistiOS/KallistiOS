@@ -21,7 +21,6 @@
     \author Megan Potter
     \see    dc/vmu_pkg.h
     \see    dc/fs_vmu.h
-    \see    dc/vmufs_meta.h
 */
 
 #ifndef __DC_VMUFS_H
@@ -34,25 +33,253 @@ __BEGIN_DECLS
 
 #include <dc/maple.h>
 #include <dc/maple/vmu.h>
-#include <dc/vmufs_meta.h>
 
 /** \addtogroup vfs_vmu
     @{
 */
 
-/* Notes about the "dirty" field on vmu_dir_t :)
+#define VMU_BLOCK_SIZE      512
+#define VMU_FILENAME_SIZE   12
 
-   This byte should always be zero when written out to the VMU. What this
-   lets us do, though, is conserve on flash writes. If you only want to
-   modify one single file (which is the standard case) then re-writing all
-   of the dir blocks is a big waste. Instead, you should set the dirty flag
-   on the in-mem copy of the directory, and writing it back out will only
-   flush the containing block back to the VMU, setting it back to zero
-   in the process. Loaded blocks should always have zero here (though we
-   enforce that in the code to make sure) so it will be non-dirty by
-   default.
- */
+/** \brief  BCD timestamp, used several places in the vmufs.
+    \headerfile dc/vmufs.h
+*/
+typedef struct {
+    uint8_t cent;   /**< \brief Century (0-99) */
+    uint8_t year;   /**< \brief Year, within century (0-99) */
+    uint8_t month;  /**< \brief Month of the year (1-12) */
+    uint8_t day;    /**< \brief Day of the month (1-31) */
+    uint8_t hour;   /**< \brief Hour of the day (0-23) */
+    uint8_t min;    /**< \brief Minutes (0-59) */
+    uint8_t sec;    /**< \brief Seconds (0-59) */
+    uint8_t dow;    /**< \brief Day of week (0 = Mon, ..., 6 = Sun) */
+} vmu_timestamp_t;
 
+_Static_assert(sizeof(vmu_timestamp_t) == 8, "Invalid vmu_timestamp_t size");
+
+/* \cond */
+/* Special markers values in the FAT */
+#define VMU_FAT_UNALLOCATED   0xfffc
+#define VMU_FAT_LAST_IN_FILE  0xfffa
+/* \endcond */
+
+/** \brief  VMU FS Root block layout.
+    \headerfile dc/vmufs.h
+*/
+typedef struct {
+    uint8_t         magic[16];      /**< \brief All should contain 0x55 */
+    uint8_t         use_custom;     /**< \brief 0 = standard, 1 = custom */
+    uint8_t         custom_color[4];/**< \brief blue, green, red, alpha */
+    uint8_t         pad1[27];       /**< \brief All zeros */
+    vmu_timestamp_t timestamp;      /**< \brief BCD timestamp */
+    uint8_t         pad2[8];        /**< \brief All zeros */
+    uint8_t         unk1[6];        /**< \brief ??? */
+    uint16_t        fat_loc;        /**< \brief FAT location */
+    uint16_t        fat_size;       /**< \brief FAT size in blocks */
+    uint16_t        dir_loc;        /**< \brief Directory location */
+    uint16_t        dir_size;       /**< \brief Directory size in blocks */
+    uint16_t        icon_shape;     /**< \brief Icon shape for this VMS */
+    uint16_t        blk_cnt;        /**< \brief Number of user blocks */
+    uint8_t         unk2[430];      /**< \brief ??? */
+} vmu_root_t;
+
+_Static_assert(sizeof(vmu_root_t) == VMU_BLOCK_SIZE, "Invalid vmu_root_t size");
+
+/** \defgroup   vmu_filetypes   Types
+    \brief                      VMU File types
+
+    These mark whether a vmu_dir_t is empty, contains a data file, or a game.
+
+    \sa vmu_dir_t::filetype
+
+    @{
+*/
+#define VMU_FILE_NONE       0x00    /**< \brief No file in the entry */
+#define VMU_FILE_DATA       0x33    /**< \brief Is a data file */
+#define VMU_FILE_GAME       0xcc    /**< \brief Is a VMU game file */
+/** @} */
+
+/** \defgroup   vmu_copyprotect VMU Copy Protection
+    \brief                      VMU Copy Protection Options
+
+    These mark whether a vmu_dir_t is copy protected or not.
+
+    \sa vmu_dir_t::copyprotect
+
+    @{
+*/
+#define VMU_FILE_COPYABLE   0x00
+#define VMU_FILE_PROTECTED  0xff
+/** @} */
+
+/** \brief  VMU FS Directory entries, 32 bytes each.
+    \headerfile dc/vmufs.h
+
+    \note
+    vmu_dir_t::dirty should always be zero when written out to the VMU. What
+    this lets us do, though, is conserve on flash writes. If you only want to
+    modify one single file (which is the standard case) then re-writing all
+    of the dir blocks is a big waste. Instead, you should set the dirty flag
+    on the in-mem copy of the directory, and writing it back out will only
+    flush the containing block back to the VMU, setting it back to zero
+    in the process. Loaded blocks should always have zero here (though we
+    enforce that in the code to make sure) so it will be non-dirty by
+    default.
+*/
+typedef struct {
+    uint8_t         filetype;       /**< \brief 0x00 = no file; 0x33 = data; 0xcc = a game */
+    uint8_t         copyprotect;    /**< \brief 0x00 = copyable; 0xff = copy protected */
+    uint16_t        firstblk;       /**< \brief Location of the first block in the file */
+    char            filename[VMU_FILENAME_SIZE] __attribute__ ((nonstring));
+                                    /**< \brief Note: there is no null terminator */
+    vmu_timestamp_t timestamp;      /**< \brief File time */
+    uint16_t        filesize;       /**< \brief Size of the file in blocks */
+    uint16_t        hdroff;         /**< \brief Offset of header, in blocks from start of file */
+    uint8_t         dirty;          /**< \brief See header notes */
+    uint8_t         pad1[3];        /**< \brief All zeros */
+} vmu_dir_t;
+
+_Static_assert(sizeof(vmu_dir_t) == 32, "Invalid vmu_dir_t size");
+
+/** \brief Standard 128 KiB card geometry generated by KOS. */
+#define VMUFS_STANDARD_CARD_BLOCKS 256u
+#define VMUFS_STANDARD_USER_BLOCKS 200u
+#define VMUFS_STANDARD_ROOT_BLOCK  255u
+#define VMUFS_STANDARD_FAT_BLOCK   254u
+#define VMUFS_STANDARD_DIR_BLOCK   253u
+#define VMUFS_STANDARD_DIR_BLOCKS  13u
+
+/** \brief Mutable directory attributes for an existing VMU file. */
+typedef struct vmufs_file_attributes {
+    uint16_t header_offset; /**< \brief File-header offset in 512-byte blocks. */
+    uint8_t copy_protected; /**< \brief Nonzero prevents manager-level copies. */
+} vmufs_file_attributes_t;
+
+/** \brief High-level state of the filesystem found on a memory card. */
+typedef enum vmufs_volume_state {
+    /** No valid root magic, including an interrupted format. */
+    VMUFS_VOLUME_UNFORMATTED,
+    /** Valid geometry, directory, FAT, and file ownership. */
+    VMUFS_VOLUME_READY,
+    /** Structurally safe filesystem with allocated orphan blocks. */
+    VMUFS_VOLUME_DEGRADED,
+    /** Recognized but unsafe root or filesystem metadata. */
+    VMUFS_VOLUME_CORRUPT,
+    /** Recognized geometry that this VMUFS implementation cannot address. */
+    VMUFS_VOLUME_UNSUPPORTED
+} vmufs_volume_state_t;
+
+/** \brief Parameters stored in a newly formatted standard VMU root block. */
+typedef struct vmufs_format_options {
+    uint8_t use_custom_color;  /**< \brief Whether custom_color is active. */
+    uint8_t custom_color[4];   /**< \brief Blue, green, red, and alpha. */
+    vmu_timestamp_t timestamp; /**< \brief Volume creation timestamp. */
+    uint16_t icon_shape;       /**< \brief Volume icon shape, from 0 to 123. */
+} vmufs_format_options_t;
+
+/** \brief Amount of existing card data cleared by vmufs_format(). */
+typedef enum vmufs_format_mode {
+    VMUFS_FORMAT_QUICK, /**< \brief Rewrite filesystem metadata only. */
+    VMUFS_FORMAT_FULL   /**< \brief Clear data blocks before metadata. */
+} vmufs_format_mode_t;
+
+/** \brief First detected VMU metadata inconsistency. */
+typedef enum vmufs_validation_error {
+    VMUFS_VALIDATION_OK = 0,
+    VMUFS_VALIDATION_INVALID_ARGUMENT,
+    VMUFS_VALIDATION_BAD_ROOT_MAGIC,
+    VMUFS_VALIDATION_BAD_ROOT_GEOMETRY,
+    VMUFS_VALIDATION_UNSUPPORTED_FAT,
+    VMUFS_VALIDATION_BAD_FILE_TYPE,
+    VMUFS_VALIDATION_EMPTY_FILE,
+    VMUFS_VALIDATION_CHAIN_OUT_OF_RANGE,
+    VMUFS_VALIDATION_CHAIN_EARLY_END,
+    VMUFS_VALIDATION_CHAIN_TOO_LONG,
+    VMUFS_VALIDATION_CHAIN_CYCLE,
+    VMUFS_VALIDATION_CHAIN_CROSSLINK,
+    VMUFS_VALIDATION_DUPLICATE_NAME,
+    VMUFS_VALIDATION_ORPHAN_BLOCK
+} vmufs_validation_error_t;
+
+/** \brief Summary produced by vmufs_validate(). */
+typedef struct vmufs_validation {
+    vmufs_validation_error_t first_error; /**< \brief First inconsistency */
+    size_t first_dir_index;                /**< \brief Associated entry */
+    uint16_t first_block;                  /**< \brief Associated block */
+    size_t error_count;                    /**< \brief Total issues found */
+    size_t file_count;                     /**< \brief Occupied dir entries */
+    size_t free_dir_entries;               /**< \brief Empty dir entries */
+    size_t free_blocks;                    /**< \brief Free user blocks */
+    size_t used_blocks;                    /**< \brief Allocated user blocks */
+    size_t reachable_blocks;               /**< \brief Blocks owned by files */
+    size_t orphan_blocks;                  /**< \brief Allocated but unowned */
+    size_t executable_free_blocks;         /**< \brief Free prefix at block 0 */
+} vmufs_validation_t;
+
+/** \brief Filesystem geometry, volume settings, and allocation summary. */
+typedef struct vmufs_volume_info {
+    vmufs_volume_state_t state;       /**< \brief Classified volume state. */
+    vmufs_format_options_t format;    /**< \brief Stored volume settings. */
+    size_t total_blocks;              /**< \brief Addressable user blocks. */
+    size_t directory_entries;         /**< \brief Total directory capacity. */
+    vmufs_validation_t validation;    /**< \brief Ownership and free-space data. */
+} vmufs_volume_info_t;
+
+/** \brief Detailed outcome of a multi-file deletion. */
+typedef struct vmufs_delete_result {
+    size_t requested_files; /**< \brief Number of requested names. */
+    size_t deleted_files;   /**< \brief Positively acknowledged removals. */
+    size_t reclaimed_blocks; /**< \brief Positively acknowledged FAT cleanup. */
+    uint8_t directory_complete; /**< \brief Every requested entry was removed. */
+    uint8_t directory_state_uncertain; /**< \brief A directory write was unacknowledged. */
+    uint8_t allocation_cleanup_complete; /**< \brief Confirmed removals have no leaked blocks. */
+} vmufs_delete_result_t;
+
+/** \brief Outcome of reclaiming unreferenced allocation blocks. */
+typedef struct vmufs_repair_result {
+    size_t orphan_blocks_found; /**< \brief Unreferenced allocated blocks found. */
+    size_t reclaimed_blocks;    /**< \brief Blocks published free in the FAT. */
+    uint8_t cleanup_complete;   /**< \brief The repaired FAT write was acknowledged. */
+} vmufs_repair_result_t;
+
+/** \brief Validate root geometry for a card using KOS's root-block location.
+
+    The current KOS VMU block driver supports one 512-byte FAT block. This
+    routine rejects geometries that the driver cannot address safely,
+    including metadata or user-data ranges that claim physical block 255.
+
+    \param root         Root block to validate.
+    \param card_blocks  Total number of blocks in the card image.
+    \retval 0           Geometry is supported and internally consistent.
+    \retval -1          Geometry is malformed or unsupported; errno is set.
+*/
+int vmufs_root_validate(const vmu_root_t *root, size_t card_blocks);
+
+/** \brief Validate loaded VMU filesystem metadata.
+
+    Every active directory chain is checked for bounds, exact length, cycles,
+    cross-links, duplicate names, and premature termination. Allocated blocks
+    not reachable from a directory entry are reported as orphans.
+
+    \param root         Valid root block.
+    \param card_blocks  Total number of blocks in the card image.
+    \param fat          Loaded FAT entries.
+    \param fat_entries  Number of entries available at \p fat.
+    \param dir          Loaded directory entries.
+    \param dir_entries  Number of entries available at \p dir.
+    \param result       Validation summary; initialized on every call.
+    \retval 0           Metadata is consistent.
+    \retval -1          An inconsistency or invalid argument was found.
+*/
+int vmufs_validate(const vmu_root_t *root, size_t card_blocks,
+                   const uint16_t *fat, size_t fat_entries,
+                   const vmu_dir_t *dir, size_t dir_entries,
+                   vmufs_validation_t *result);
+
+/** \brief Count the executable-eligible free prefix beginning at block zero. */
+size_t vmufs_fat_free_executable(const vmu_root_t *root,
+                                 const uint16_t *fat,
+                                 size_t fat_entries);
 
 /* ****************** Low level functions ******************** */
 
@@ -199,7 +426,7 @@ int vmufs_file_read(maple_device_t *dev, const uint16_t *fat, const vmu_dir_t *d
     metadata block and leaves \p outbuf untouched.
 
     The caller must hold the VMU filesystem mutex and provide room for exactly
-    `dirent->filesize * VMUFS_BLOCK_SIZE` bytes.
+    `dirent->filesize * VMU_BLOCK_SIZE` bytes.
 
     \param dev      The VMU to read from.
     \param root     Its validated filesystem root block.

@@ -284,7 +284,7 @@ static vmu_fh_t *vmu_open_dir(maple_device_t *dev) {
 }
 
 /* openfile function */
-static vmu_fh_t *vmu_open_file(maple_device_t * dev, const char *path, int mode) {
+static vmu_fh_t *vmu_open_file(maple_device_t *dev, const char *path, int mode) {
     vmu_fh_t *fd;
     int realmode, rv;
     void *data;
@@ -297,7 +297,7 @@ static vmu_fh_t *vmu_open_file(maple_device_t * dev, const char *path, int mode)
     fd->strtype = VMU_FILE;
     fd->mode = mode;
     strncpy(fd->path, path, 16);
-    strncpy(fd->name, path + 4, 12);
+    strncpy(fd->name, path + 4, VMU_FILENAME_SIZE);
     fd->dev = dev;
     fd->raw = !!(mode & O_META);
 
@@ -332,14 +332,14 @@ static vmu_fh_t *vmu_open_file(maple_device_t * dev, const char *path, int mode)
 
     /* We're in O_TRUNC or didn't get a datasize back from vmufs_read */
     if(datasize == -1) {
-        data = calloc(1, VMUFS_BLOCK_SIZE);
+        data = calloc(1, VMU_BLOCK_SIZE);
         if(data == NULL) {
             free(fd);
             return NULL;
         }
 
-        datasize = VMUFS_BLOCK_SIZE;
-        fd->capacity = VMUFS_BLOCK_SIZE;
+        datasize = VMU_BLOCK_SIZE;
+        fd->capacity = VMU_BLOCK_SIZE;
         fd->dirty = true;
     }
     else if(!fd->raw && !vmu_pkg_parse(data, datasize, &vmu_pkg)) {
@@ -404,7 +404,7 @@ static void *vmu_open(vfs_handler_t *vfs, const char *path, int mode) {
             }
 
             name_len = strlen(path + 4);
-            if(name_len > 12) {
+            if(name_len > VMU_FILENAME_SIZE) {
                 errno = ENAMETOOLONG;
                 return NULL;
             }
@@ -438,7 +438,7 @@ static int vmu_verify_hnd(void *hnd, int type) {
 }
 
 /* write a file out before closing it: we aren't perfect on error handling here */
-static int vmu_write_close(void * hnd) {
+static int vmu_write_close(void *hnd) {
     vmu_fh_t *fh = (vmu_fh_t *)hnd;
     uint8_t *encoded = NULL;
     uint8_t *write_data = fh->data + fh->start;
@@ -565,7 +565,7 @@ static ssize_t vmu_read(void *hnd, void *buffer, size_t cnt) {
 }
 
 /* write function */
-static ssize_t vmu_write(void * hnd, const void *buffer, size_t cnt) {
+static ssize_t vmu_write(void *hnd, const void *buffer, size_t cnt) {
     vmu_fh_t *fh;
     void *tmp;
     size_t end, new_capacity, total_capacity;
@@ -605,12 +605,12 @@ static ssize_t vmu_write(void * hnd, const void *buffer, size_t cnt) {
 
     /* Capacity is block-rounded storage; size remains the caller-visible EOF. */
     if(end > fh->capacity) {
-        if(end > SIZE_MAX - (VMUFS_BLOCK_SIZE - 1u)) {
+        if(end > SIZE_MAX - (VMU_BLOCK_SIZE - 1u)) {
             errno = EOVERFLOW;
             return -1;
         }
-        new_capacity = (end + VMUFS_BLOCK_SIZE - 1u) &
-                       ~(VMUFS_BLOCK_SIZE - 1u);
+        new_capacity = (end + VMU_BLOCK_SIZE - 1u) &
+                       ~(VMU_BLOCK_SIZE - 1u);
         if(fh->start > SIZE_MAX - new_capacity) {
             errno = EOVERFLOW;
             return -1;
@@ -798,7 +798,7 @@ static int vmu_ioctl(void *fd, int cmd, va_list ap) {
 }
 
 /* Delete a file */
-static int vmu_unlink(vfs_handler_t * vfs, const char *path) {
+static int vmu_unlink(vfs_handler_t *vfs, const char *path) {
     maple_device_t *dev;
     const char *name;
 
@@ -867,7 +867,7 @@ static int vmu_stat(vfs_handler_t *vfs, const char *path, struct stat *st,
 
     memset(st, 0, sizeof(struct stat));
     st->st_dev = (dev_t)((uintptr_t)dev);
-    st->st_blksize = 512;
+    st->st_blksize = VMU_BLOCK_SIZE;
 
     if(len == 3 || (len == 4 && path[3] == '/')) {
         st->st_mode = S_IFDIR | S_IRUSR | S_IXUSR | S_IRGRP |

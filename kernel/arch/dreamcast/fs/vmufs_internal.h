@@ -12,9 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <dc/vmufs_meta.h>
-
-typedef struct maple_device maple_device_t;
+#include <dc/vmufs.h>
 
 #define VMUFS_TRANSACTION_CANCELLED (-9)
 
@@ -38,19 +36,19 @@ typedef struct vmufs_transaction_observer {
 } vmufs_transaction_observer_t;
 
 typedef struct vmufs_defrag_plan {
-    uint16_t source[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t target[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t fat[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t source[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t target[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t fat[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     size_t live_blocks;
     size_t moved_blocks;
     size_t dirty_dir_blocks;
 } vmufs_defrag_plan_t;
 
 #define VMUFS_DEFRAG_MAX_STEPS \
-    (2u * VMUFS_STANDARD_DIR_BLOCKS * VMUFS_BLOCK_SIZE / \
+    (2u * VMUFS_STANDARD_DIR_BLOCKS * VMU_BLOCK_SIZE / \
      sizeof(vmu_dir_t))
 #define VMUFS_DEFRAG_MAX_TARGETS \
-    (2u * VMUFS_BLOCK_SIZE / sizeof(uint16_t))
+    (2u * VMU_BLOCK_SIZE / sizeof(uint16_t))
 
 typedef struct vmufs_defrag_step {
     uint16_t directory_index;

@@ -17,7 +17,7 @@
 
 #include "vmufs_internal.h"
 
-#define FAT_ENTRIES (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
+#define FAT_ENTRIES (VMU_BLOCK_SIZE / sizeof(uint16_t))
 
 static int valid_device(maple_device_t *dev) {
     if(!dev || !(dev->info.functions & MAPLE_FUNC_MEMCARD)) {
@@ -54,7 +54,7 @@ int vmufs_format_observed(maple_device_t *dev,
     vmu_root_t verify_root;
     uint16_t fat[FAT_ENTRIES];
     uint16_t verify_fat[FAT_ENTRIES];
-    uint8_t blank[VMUFS_BLOCK_SIZE] = {0};
+    uint8_t blank[VMU_BLOCK_SIZE] = {0};
     size_t data_blocks = mode == VMUFS_FORMAT_FULL ? 241u : 0u;
     size_t total_blocks = mode == VMUFS_FORMAT_FULL ? 257u : 16u;
     size_t completed = 0;
@@ -156,7 +156,7 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
     vmu_dir_t *entry = &directory[step->directory_index];
     uint16_t old_blocks[FAT_ENTRIES];
     uint16_t staging_fat[FAT_ENTRIES];
-    uint8_t verify[VMUFS_BLOCK_SIZE];
+    uint8_t verify[VMU_BLOCK_SIZE];
 
     if(vmufs_chain_collect(root, fat, FAT_ENTRIES, entry, old_blocks,
                            FAT_ENTRIES) < 0)
@@ -164,12 +164,12 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
 
     for(size_t i = 0; i < step->block_count; ++i) {
         if(targets[i] >= root->blk_cnt ||
-           fat[targets[i]] != VMUFS_FAT_FREE) {
+           fat[targets[i]] != VMU_FAT_UNALLOCATED) {
             errno = EILSEQ;
             return -1;
         }
         if(vmu_block_read(dev, old_blocks[i],
-                          shadow + i * VMUFS_BLOCK_SIZE) != 0)
+                          shadow + i * VMU_BLOCK_SIZE) != 0)
             goto io_error;
         if(transaction_cancelled(observer)) {
             errno = ECANCELED;
@@ -181,7 +181,7 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
                        *data_completed, data_blocks, false);
     for(size_t i = 0; i < step->block_count; ++i) {
         if(vmu_block_write(dev, targets[i],
-                           shadow + i * VMUFS_BLOCK_SIZE) != 0)
+                           shadow + i * VMU_BLOCK_SIZE) != 0)
             goto io_error;
         ++*completed;
         ++*data_completed;
@@ -196,8 +196,8 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
     /* Do not publish a chain until every target block reads back exactly. */
     for(size_t i = 0; i < step->block_count; ++i) {
         if(vmu_block_read(dev, targets[i], verify) != 0 ||
-           memcmp(verify, shadow + i * VMUFS_BLOCK_SIZE,
-                  VMUFS_BLOCK_SIZE) != 0)
+           memcmp(verify, shadow + i * VMU_BLOCK_SIZE,
+                  VMU_BLOCK_SIZE) != 0)
             goto io_error;
         if(transaction_cancelled(observer)) {
             errno = ECANCELED;
@@ -212,7 +212,7 @@ static int execute_move(maple_device_t *dev, vmu_root_t *root,
     memcpy(staging_fat, fat, sizeof(staging_fat));
     for(size_t i = 0; i < step->block_count; ++i) {
         staging_fat[targets[i]] = i + 1u < step->block_count ?
-            targets[i + 1u] : VMUFS_FAT_EOF;
+            targets[i + 1u] : VMU_FAT_LAST_IN_FILE;
     }
     if(vmufs_fat_write(dev, root, staging_fat) < 0)
         goto io_error;
@@ -273,9 +273,9 @@ int vmufs_defragment_observed(
     if(vmufs_root_validate(&root, VMUFS_STANDARD_CARD_BLOCKS) < 0)
         goto out;
 
-    directory_bytes = root.dir_size * VMUFS_BLOCK_SIZE;
+    directory_bytes = root.dir_size * VMU_BLOCK_SIZE;
     directory = malloc(directory_bytes);
-    fat = malloc(VMUFS_BLOCK_SIZE);
+    fat = malloc(VMU_BLOCK_SIZE);
     schedule = malloc(sizeof(*schedule));
     if(!directory || !fat || !schedule) {
         errno = ENOMEM;
@@ -304,7 +304,7 @@ int vmufs_defragment_observed(
     transaction_update(observer, VMUFS_TRANSACTION_PREPARING, 0,
                        total_blocks, 0, data_blocks, false);
     if(maximum_blocks) {
-        shadow = malloc(maximum_blocks * VMUFS_BLOCK_SIZE);
+        shadow = malloc(maximum_blocks * VMU_BLOCK_SIZE);
         if(!shadow) {
             errno = ENOMEM;
             goto out;

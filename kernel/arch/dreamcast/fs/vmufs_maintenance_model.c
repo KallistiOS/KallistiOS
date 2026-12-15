@@ -25,7 +25,7 @@ int vmufs_format_build(const vmufs_format_options_t *options,
                        vmu_root_t *root, uint16_t *fat,
                        size_t fat_entries) {
     const size_t standard_fat_entries =
-        VMUFS_BLOCK_SIZE / sizeof(*fat);
+        VMU_BLOCK_SIZE / sizeof(*fat);
 
     if(!options || !root || !fat || fat_entries < standard_fat_entries ||
        options->use_custom_color > 1 || options->icon_shape > 123 ||
@@ -65,15 +65,15 @@ int vmufs_format_build(const vmufs_format_options_t *options,
            sizeof(standard_root_control_2));
 
     for(size_t i = 0; i < standard_fat_entries; ++i)
-        fat[i] = VMUFS_FAT_FREE;
+        fat[i] = VMU_FAT_UNALLOCATED;
 
     /* Directory blocks form a backwards chain; the FAT and root each end
        their own one-block metadata chains. */
-    fat[241] = VMUFS_FAT_EOF;
+    fat[241] = VMU_FAT_LAST_IN_FILE;
     for(size_t block = 242; block <= VMUFS_STANDARD_DIR_BLOCK; ++block)
         fat[block] = (uint16_t)(block - 1u);
-    fat[VMUFS_STANDARD_FAT_BLOCK] = VMUFS_FAT_EOF;
-    fat[VMUFS_STANDARD_ROOT_BLOCK] = VMUFS_FAT_EOF;
+    fat[VMUFS_STANDARD_FAT_BLOCK] = VMU_FAT_LAST_IN_FILE;
+    fat[VMUFS_STANDARD_ROOT_BLOCK] = VMU_FAT_LAST_IN_FILE;
 
     return 0;
 }
@@ -82,7 +82,7 @@ static int append_entry(const vmu_root_t *root, const uint16_t *old_fat,
                         size_t fat_entries, vmu_dir_t *entry,
                         vmufs_defrag_plan_t *plan, uint16_t *next_target,
                         bool descending) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     size_t first = plan->live_blocks;
 
     if(vmufs_chain_collect(root, old_fat, fat_entries, entry, blocks,
@@ -119,7 +119,7 @@ static int append_entry(const vmu_root_t *root, const uint16_t *old_fat,
         uint16_t target = plan->target[first + i];
 
         plan->fat[target] = i + 1u < entry->filesize ?
-            plan->target[first + i + 1u] : VMUFS_FAT_EOF;
+            plan->target[first + i + 1u] : VMU_FAT_LAST_IN_FILE;
     }
 
     plan->live_blocks += entry->filesize;
@@ -147,7 +147,7 @@ int vmufs_defrag_plan_build(const vmu_root_t *root, const uint16_t *fat,
         return -1;
     }
 
-    required_entries = root->dir_size * VMUFS_BLOCK_SIZE /
+    required_entries = root->dir_size * VMU_BLOCK_SIZE /
                        sizeof(*directory);
     if(directory_entries < required_entries ||
        vmufs_validate(root, VMUFS_STANDARD_CARD_BLOCKS, fat, fat_entries,
@@ -155,7 +155,7 @@ int vmufs_defrag_plan_build(const vmu_root_t *root, const uint16_t *fat,
         return -1;
 
     for(size_t i = 0; i < required_entries; ++i) {
-        if(directory[i].filetype == VMUFS_FILETYPE_GAME)
+        if(directory[i].filetype == VMU_FILE_GAME)
             ++executable_count;
     }
 
@@ -165,14 +165,14 @@ int vmufs_defrag_plan_build(const vmu_root_t *root, const uint16_t *fat,
     }
 
     memset(plan, 0, sizeof(*plan));
-    memcpy(plan->fat, fat, VMUFS_BLOCK_SIZE);
+    memcpy(plan->fat, fat, VMU_BLOCK_SIZE);
     for(size_t i = 0; i < root->blk_cnt; ++i)
-        plan->fat[i] = VMUFS_FAT_FREE;
+        plan->fat[i] = VMU_FAT_UNALLOCATED;
 
     /* Validation and the executable-count check occur before the directory is
        touched, so every expected failure leaves caller metadata unchanged. */
     for(size_t i = 0; i < required_entries; ++i) {
-        if(directory[i].filetype == VMUFS_FILETYPE_GAME &&
+        if(directory[i].filetype == VMU_FILE_GAME &&
            append_entry(root, fat, fat_entries, &directory[i], plan,
                         &low_target, false) < 0)
             return -1;
@@ -180,7 +180,7 @@ int vmufs_defrag_plan_build(const vmu_root_t *root, const uint16_t *fat,
 
     high_target = (uint16_t)(root->blk_cnt - 1u);
     for(size_t i = 0; i < required_entries; ++i) {
-        if(directory[i].filetype == VMUFS_FILETYPE_DATA &&
+        if(directory[i].filetype == VMU_FILE_DATA &&
            append_entry(root, fat, fat_entries, &directory[i], plan,
                         &high_target, true) < 0)
             return -1;
@@ -188,9 +188,9 @@ int vmufs_defrag_plan_build(const vmu_root_t *root, const uint16_t *fat,
 
     for(size_t block = 0; block < root->dir_size; ++block) {
         vmu_dir_t *entries = directory +
-            block * VMUFS_BLOCK_SIZE / sizeof(*directory);
+            block * VMU_BLOCK_SIZE / sizeof(*directory);
 
-        for(size_t i = 0; i < VMUFS_BLOCK_SIZE / sizeof(*directory); ++i) {
+        for(size_t i = 0; i < VMU_BLOCK_SIZE / sizeof(*directory); ++i) {
             if(entries[i].dirty) {
                 ++plan->dirty_dir_blocks;
                 break;

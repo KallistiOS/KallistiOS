@@ -12,7 +12,7 @@
 
 #include "vmufs_internal.h"
 
-#define VMUFS_FAT_ENTRY_COUNT (VMUFS_BLOCK_SIZE / sizeof(uint16_t))
+#define VMUFS_FAT_ENTRY_COUNT (VMU_BLOCK_SIZE / sizeof(uint16_t))
 
 int vmufs_chain_collect(const vmu_root_t *root, const uint16_t *fat,
                         size_t fat_entries, const vmu_dir_t *entry,
@@ -45,7 +45,7 @@ int vmufs_chain_collect(const vmu_root_t *root, const uint16_t *fat,
         blocks[i] = block;
         next = fat[block];
 
-        if((i + 1u == entry->filesize && next != VMUFS_FAT_EOF) ||
+        if((i + 1u == entry->filesize && next != VMU_FAT_LAST_IN_FILE) ||
            (i + 1u < entry->filesize && next >= root->blk_cnt)) {
             errno = EILSEQ;
             return -1;
@@ -67,17 +67,17 @@ int vmufs_chain_allocate(const vmu_root_t *root, uint16_t *fat,
        root->blk_cnt == 0 || root->blk_cnt > VMUFS_FAT_ENTRY_COUNT ||
        fat_entries < root->blk_cnt || block_count > root->blk_cnt ||
        block_capacity < block_count ||
-       (filetype != VMUFS_FILETYPE_DATA &&
-        filetype != VMUFS_FILETYPE_GAME)) {
+       (filetype != VMU_FILE_DATA &&
+        filetype != VMU_FILE_GAME)) {
         errno = EINVAL;
         return -1;
     }
 
-    if(filetype == VMUFS_FILETYPE_GAME) {
+    if(filetype == VMU_FILE_GAME) {
         /* Executable images must occupy one contiguous prefix beginning at
            block zero. Total free space elsewhere cannot satisfy that layout. */
         for(size_t i = 0; i < block_count; ++i) {
-            if(fat[i] != VMUFS_FAT_FREE) {
+            if(fat[i] != VMU_FAT_UNALLOCATED) {
                 errno = ENOSPC;
                 return -1;
             }
@@ -91,7 +91,7 @@ int vmufs_chain_allocate(const vmu_root_t *root, uint16_t *fat,
         for(size_t i = root->blk_cnt; i > 0 && found < block_count; --i) {
             size_t block = i - 1u;
 
-            if(fat[block] == VMUFS_FAT_FREE)
+            if(fat[block] == VMU_FAT_UNALLOCATED)
                 blocks[found++] = (uint16_t)block;
         }
 
@@ -105,7 +105,7 @@ int vmufs_chain_allocate(const vmu_root_t *root, uint16_t *fat,
        therefore all-or-nothing in the caller's metadata snapshot. */
     for(size_t i = 0; i < block_count; ++i) {
         fat[blocks[i]] = i + 1u < block_count ?
-            blocks[i + 1u] : VMUFS_FAT_EOF;
+            blocks[i + 1u] : VMU_FAT_LAST_IN_FILE;
     }
 
     return 0;
@@ -117,7 +117,7 @@ void vmufs_chain_release(uint16_t *fat, const uint16_t *blocks,
         return;
 
     for(size_t i = 0; i < block_count; ++i)
-        fat[blocks[i]] = VMUFS_FAT_FREE;
+        fat[blocks[i]] = VMU_FAT_UNALLOCATED;
 }
 
 int vmufs_fat_reclaim_orphans(const vmu_root_t *root, uint16_t *fat,
@@ -154,8 +154,8 @@ int vmufs_fat_reclaim_orphans(const vmu_root_t *root, uint16_t *fat,
     }
 
     for(size_t i = 0; i < root->blk_cnt; ++i) {
-        if(fat[i] != VMUFS_FAT_FREE && !reachable[i]) {
-            fat[i] = VMUFS_FAT_FREE;
+        if(fat[i] != VMU_FAT_UNALLOCATED && !reachable[i]) {
+            fat[i] = VMU_FAT_UNALLOCATED;
             ++count;
         }
     }

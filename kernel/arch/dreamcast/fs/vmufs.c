@@ -124,19 +124,19 @@ int vmufs_fat_blocks(const vmu_root_t *root_buf) {
 
 static int vmufs_dir_write_block(maple_device_t *dev, uint16_t block,
                                  vmu_dir_t *entries) {
-    uint32_t write_buf[VMUFS_BLOCK_SIZE / sizeof(uint32_t)];
+    uint32_t write_buf[VMU_BLOCK_SIZE / sizeof(uint32_t)];
     vmu_dir_t *write_dir = (vmu_dir_t *)write_buf;
 
     /* Dirty is an in-memory retry marker. Preserve it until the card has
        acknowledged the complete containing block, but never store it. */
     memcpy(write_buf, entries, sizeof(write_buf));
-    for(size_t i = 0; i < VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t); ++i)
+    for(size_t i = 0; i < VMU_BLOCK_SIZE / sizeof(vmu_dir_t); ++i)
         write_dir[i].dirty = 0;
 
     if(vmu_block_write(dev, block, (uint8_t *)write_buf) != 0)
         return -1;
 
-    for(size_t i = 0; i < VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t); ++i)
+    for(size_t i = 0; i < VMU_BLOCK_SIZE / sizeof(vmu_dir_t); ++i)
         entries[i].dirty = 0;
     return 0;
 }
@@ -156,7 +156,7 @@ static int vmufs_dir_ops(maple_device_t *dev, const vmu_root_t *root, vmu_dir_t 
         if(write) {
             /* Scan this block for changes */
             for(size_t i = 0;
-                i < VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t); ++i) {
+                i < VMU_BLOCK_SIZE / sizeof(vmu_dir_t); ++i) {
                 if(dir_buf[i].dirty)
                     needsop = true;
             }
@@ -183,7 +183,7 @@ static int vmufs_dir_ops(maple_device_t *dev, const vmu_root_t *root, vmu_dir_t 
 
         dir_block--;
         dir_size--;
-        dir_buf += VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t); /* == 16 */
+        dir_buf += VMU_BLOCK_SIZE / sizeof(vmu_dir_t); /* == 16 */
     }
 
     return 0;
@@ -279,7 +279,7 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
                                    const vmu_root_t *root,
                                    const uint16_t *fat, size_t fat_entries,
                                    const vmu_dir_t *dirent, void *outbuf) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     uint8_t *out = outbuf;
 
     if(!dev || !root || !fat || !dirent || !outbuf) {
@@ -314,7 +314,7 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
             return -2;
         }
 
-        out += VMUFS_BLOCK_SIZE;
+        out += VMU_BLOCK_SIZE;
     }
 
     return 0;
@@ -323,11 +323,11 @@ static int vmufs_file_read_bounded(maple_device_t *dev,
 int vmufs_file_read(maple_device_t *dev, const uint16_t *fat,
                     const vmu_dir_t *dirent, void *outbuf) {
     vmu_root_t root = {
-        .blk_cnt = VMUFS_BLOCK_SIZE / sizeof(uint16_t)
+        .blk_cnt = VMU_BLOCK_SIZE / sizeof(uint16_t)
     };
 
     return vmufs_file_read_bounded(dev, &root, fat,
-                                   VMUFS_BLOCK_SIZE / sizeof(*fat),
+                                   VMU_BLOCK_SIZE / sizeof(*fat),
                                    dirent, outbuf);
 }
 
@@ -343,7 +343,7 @@ int vmufs_file_read_ex(maple_device_t *dev, const vmu_root_t *root,
 
 int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
                      vmu_dir_t *dir, vmu_dir_t *newdirent, const void *filebuf, int size) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     const uint8_t *out = filebuf;
 
     if(!dev || !root || !fat || !dir || !newdirent || !filebuf || size <= 0) {
@@ -355,8 +355,8 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
         return -3;
     }
 
-    if(mutation_preflight(root, fat, VMUFS_BLOCK_SIZE, dir,
-                          root->dir_size * VMUFS_BLOCK_SIZE) < 0)
+    if(mutation_preflight(root, fat, VMU_BLOCK_SIZE, dir,
+                          root->dir_size * VMU_BLOCK_SIZE) < 0)
         return -3;
 
     /* Make sure this file isn't already in the directory */
@@ -372,7 +372,7 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
     }
 
     if(vmufs_chain_allocate(root, fat,
-                            VMUFS_BLOCK_SIZE / sizeof(*fat),
+                            VMU_BLOCK_SIZE / sizeof(*fat),
                             newdirent->filetype, (size_t)size,
                             blocks, sizeof(blocks) / sizeof(blocks[0])) < 0)
         return errno == ENOSPC ? -2 : -3;
@@ -391,7 +391,7 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
             return -5;
         }
 
-        out += VMUFS_BLOCK_SIZE;
+        out += VMU_BLOCK_SIZE;
     }
 
     /* Add the entry to the directory */
@@ -406,15 +406,15 @@ int vmufs_file_write(maple_device_t *dev, const vmu_root_t *root, uint16_t *fat,
 }
 
 int vmufs_file_delete(const vmu_root_t *root, uint16_t *fat, vmu_dir_t *dir, const char *fn) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
 
     if(!root || !fat || !dir || !fn) {
         errno = EINVAL;
         return -2;
     }
 
-    if(mutation_preflight(root, fat, VMUFS_BLOCK_SIZE, dir,
-                          root->dir_size * VMUFS_BLOCK_SIZE) < 0)
+    if(mutation_preflight(root, fat, VMU_BLOCK_SIZE, dir,
+                          root->dir_size * VMU_BLOCK_SIZE) < 0)
         return -2;
 
     /* Find the file */
@@ -426,7 +426,7 @@ int vmufs_file_delete(const vmu_root_t *root, uint16_t *fat, vmu_dir_t *dir, con
     }
 
     if(vmufs_chain_collect(root, fat,
-                           VMUFS_BLOCK_SIZE / sizeof(*fat),
+                           VMU_BLOCK_SIZE / sizeof(*fat),
                            &dir[idx], blocks,
                            sizeof(blocks) / sizeof(blocks[0])) < 0) {
         dbglog(DBG_ERROR,
@@ -451,7 +451,7 @@ int vmufs_fat_free(const vmu_root_t *root, const uint16_t *fat) {
 
     for(size_t i = 0; i < root->blk_cnt; i++) {
         /* only count user blocks */
-        if(fat[i] == VMUFS_FAT_FREE)
+        if(fat[i] == VMU_FAT_UNALLOCATED)
             freeblocks++;
     }
 
@@ -747,13 +747,13 @@ int vmufs_get_volume_info_observed(
     result.format.icon_shape = root.icon_shape;
     result.total_blocks = root.blk_cnt;
     result.directory_entries =
-        (size_t)root.dir_size * VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t);
+        (size_t)root.dir_size * VMU_BLOCK_SIZE / sizeof(vmu_dir_t);
     total += root.dir_size + root.fat_size;
     transaction_update(observer, VMUFS_TRANSACTION_PREPARING,
                        completed, total, 0, 0, false);
 
-    dir_bytes = (size_t)root.dir_size * VMUFS_BLOCK_SIZE;
-    fat_bytes = (size_t)root.fat_size * VMUFS_BLOCK_SIZE;
+    dir_bytes = (size_t)root.dir_size * VMU_BLOCK_SIZE;
+    fat_bytes = (size_t)root.fat_size * VMU_BLOCK_SIZE;
     dir = malloc(dir_bytes);
     fat = malloc(fat_bytes);
     if(!dir || !fat) {
@@ -768,7 +768,7 @@ int vmufs_get_volume_info_observed(
             goto ex;
         }
         if(vmu_block_read(dev, root.dir_loc - i,
-                          (uint8_t *)dir + i * VMUFS_BLOCK_SIZE) != 0) {
+                          (uint8_t *)dir + i * VMU_BLOCK_SIZE) != 0) {
             if(errno == 0)
                 errno = EIO;
             goto ex;
@@ -785,7 +785,7 @@ int vmufs_get_volume_info_observed(
             goto ex;
         }
         if(vmu_block_read(dev, root.fat_loc - i,
-                          (uint8_t *)fat + i * VMUFS_BLOCK_SIZE) != 0) {
+                          (uint8_t *)fat + i * VMU_BLOCK_SIZE) != 0) {
             if(errno == 0)
                 errno = EIO;
             goto ex;
@@ -962,7 +962,7 @@ int vmufs_read_blocks_observed(
     maple_device_t *dev, const char *fn, size_t first_block,
     void *outbuf, size_t block_count,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
     uint16_t *fat = NULL;
@@ -1012,7 +1012,7 @@ int vmufs_read_blocks_observed(
             goto ex;
         }
         if(vmu_block_read(dev, blocks[first_block + i],
-                          output + i * VMUFS_BLOCK_SIZE) != 0) {
+                          output + i * VMU_BLOCK_SIZE) != 0) {
             if(errno == 0)
                 errno = EIO;
             goto ex;
@@ -1042,15 +1042,15 @@ static int rewrite_executable_blocks(
     maple_device_t *dev, const uint16_t *blocks, size_t first_block,
     const uint8_t *input, size_t block_count,
     const vmufs_transaction_observer_t *observer) {
-    uint8_t verify[VMUFS_BLOCK_SIZE];
+    uint8_t verify[VMU_BLOCK_SIZE];
     uint8_t *backup;
     size_t attempted = 0, written = 0;
 
-    if(block_count > SIZE_MAX / VMUFS_BLOCK_SIZE) {
+    if(block_count > SIZE_MAX / VMU_BLOCK_SIZE) {
         errno = EINVAL;
         return -1;
     }
-    backup = malloc(block_count * VMUFS_BLOCK_SIZE);
+    backup = malloc(block_count * VMU_BLOCK_SIZE);
     if(!backup && block_count) {
         errno = ENOMEM;
         return -1;
@@ -1058,7 +1058,7 @@ static int rewrite_executable_blocks(
 
     for(size_t i = 0; i < block_count; ++i) {
         if(vmu_block_read(dev, blocks[first_block + i],
-                          backup + i * VMUFS_BLOCK_SIZE) != 0) {
+                          backup + i * VMU_BLOCK_SIZE) != 0) {
             free(backup);
             errno = EIO;
             return -1;
@@ -1074,12 +1074,12 @@ static int rewrite_executable_blocks(
        no longer promise the old image. Finish the bounded range and use the
        saved originals for best-effort rollback after an I/O failure. */
     for(size_t i = 0; i < block_count; ++i) {
-        const uint8_t *source = input + i * VMUFS_BLOCK_SIZE;
+        const uint8_t *source = input + i * VMU_BLOCK_SIZE;
 
         attempted = i + 1u;
         if(vmu_block_write(dev, blocks[first_block + i], source) != 0 ||
            vmu_block_read(dev, blocks[first_block + i], verify) != 0 ||
-           memcmp(verify, source, VMUFS_BLOCK_SIZE) != 0)
+           memcmp(verify, source, VMU_BLOCK_SIZE) != 0)
             goto rollback;
         ++written;
         transaction_update(observer, VMUFS_TRANSACTION_DATA,
@@ -1092,11 +1092,11 @@ static int rewrite_executable_blocks(
 rollback:
     while(attempted > 0) {
         size_t index = --attempted;
-        const uint8_t *source = backup + index * VMUFS_BLOCK_SIZE;
+        const uint8_t *source = backup + index * VMU_BLOCK_SIZE;
 
         if(vmu_block_write(dev, blocks[first_block + index], source) != 0 ||
            vmu_block_read(dev, blocks[first_block + index], verify) != 0 ||
-           memcmp(verify, source, VMUFS_BLOCK_SIZE) != 0) {
+           memcmp(verify, source, VMU_BLOCK_SIZE) != 0) {
             free(backup);
             errno = EIO;
             return -2;
@@ -1111,9 +1111,9 @@ int vmufs_rewrite_blocks_observed(
     maple_device_t *dev, const char *fn, size_t first_block,
     const void *inbuf, size_t block_count,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t old_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t new_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint8_t scratch[VMUFS_BLOCK_SIZE], verify[VMUFS_BLOCK_SIZE];
+    uint16_t old_blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t new_blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint8_t scratch[VMU_BLOCK_SIZE], verify[VMU_BLOCK_SIZE];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
     uint16_t *fat = NULL;
@@ -1165,7 +1165,7 @@ int vmufs_rewrite_blocks_observed(
         goto out;
     }
 
-    if(dir[index].filetype == VMUFS_FILETYPE_GAME) {
+    if(dir[index].filetype == VMU_FILE_GAME) {
         transaction_update(observer, VMUFS_TRANSACTION_DATA,
                            0, block_count, 0, block_count, false);
         rv = rewrite_executable_blocks(dev, old_blocks, first_block,
@@ -1198,7 +1198,7 @@ int vmufs_rewrite_blocks_observed(
             goto out;
         }
         if(i >= first_block && i - first_block < block_count) {
-            source = input + (i - first_block) * VMUFS_BLOCK_SIZE;
+            source = input + (i - first_block) * VMU_BLOCK_SIZE;
         }
         else {
             if(vmu_block_read(dev, old_blocks[i], scratch) != 0) {
@@ -1210,7 +1210,7 @@ int vmufs_rewrite_blocks_observed(
         }
         if(vmu_block_write(dev, new_blocks[i], source) != 0 ||
            vmu_block_read(dev, new_blocks[i], verify) != 0 ||
-           memcmp(verify, source, VMUFS_BLOCK_SIZE) != 0) {
+           memcmp(verify, source, VMU_BLOCK_SIZE) != 0) {
             vmufs_chain_release(fat, new_blocks, dir[index].filesize);
             errno = EIO;
             goto out;
@@ -1279,9 +1279,9 @@ int vmufs_rewrite_blocks(maple_device_t *dev, const char *fn,
 int vmufs_write_observed(maple_device_t *dev, const char *fn,
                          const void *inbuf, int insize, int flags,
                          const vmufs_transaction_observer_t *observer) {
-    uint16_t old_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint16_t new_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
-    uint8_t verify[VMUFS_BLOCK_SIZE];
+    uint16_t old_blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t new_blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
+    uint8_t verify[VMU_BLOCK_SIZE];
     vmu_root_t root;
     vmu_dir_t *dir = NULL, nd;
     uint16_t *fat = NULL;
@@ -1301,17 +1301,17 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
 
     fn_length = filename_length(fn, sizeof(nd.filename) + 1u);
     if(fn_length == 0 || fn_length > sizeof(nd.filename) ||
-       (size_t)insize > SIZE_MAX - (VMUFS_BLOCK_SIZE - 1u)) {
+       (size_t)insize > SIZE_MAX - (VMU_BLOCK_SIZE - 1u)) {
         errno = EINVAL;
         return -1;
     }
 
     padded_size = insize ?
-        ((size_t)insize + VMUFS_BLOCK_SIZE - 1u) &
-            ~(VMUFS_BLOCK_SIZE - 1u) :
-        VMUFS_BLOCK_SIZE;
-    block_count = padded_size / VMUFS_BLOCK_SIZE;
-    if(block_count > VMUFS_BLOCK_SIZE / sizeof(uint16_t)) {
+        ((size_t)insize + VMU_BLOCK_SIZE - 1u) &
+            ~(VMU_BLOCK_SIZE - 1u) :
+        VMU_BLOCK_SIZE;
+    block_count = padded_size / VMU_BLOCK_SIZE;
+    if(block_count > VMU_BLOCK_SIZE / sizeof(uint16_t)) {
         errno = ENOSPC;
         return -7;
     }
@@ -1356,7 +1356,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
 
     memset(&nd, 0, sizeof(nd));
     nd.filetype = (flags & VMUFS_VMUGAME) ?
-        VMUFS_FILETYPE_GAME : VMUFS_FILETYPE_DATA;
+        VMU_FILE_GAME : VMU_FILE_DATA;
     nd.copyprotect = (flags & VMUFS_NOCOPY) ? 0xff : 0x00;
     memcpy(nd.filename, fn, fn_length);
     vmufs_dir_fill_time(&nd);
@@ -1376,7 +1376,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
         }
 
         if(vmufs_chain_allocate(&root, fat,
-                                VMUFS_BLOCK_SIZE / sizeof(*fat),
+                                VMU_BLOCK_SIZE / sizeof(*fat),
                                 nd.filetype, block_count, new_blocks,
                                 sizeof(new_blocks) /
                                     sizeof(new_blocks[0])) < 0) {
@@ -1394,7 +1394,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
             }
 
             if(vmu_block_write(dev, new_blocks[i],
-                               file_data + i * VMUFS_BLOCK_SIZE) != 0) {
+                               file_data + i * VMU_BLOCK_SIZE) != 0) {
                 vmufs_chain_release(fat, new_blocks, block_count);
                 errno = EIO;
                 rv = -4;
@@ -1418,8 +1418,8 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
                 goto ex;
             }
             if(vmu_block_read(dev, new_blocks[i], verify) != 0 ||
-               memcmp(verify, file_data + i * VMUFS_BLOCK_SIZE,
-                      VMUFS_BLOCK_SIZE) != 0) {
+               memcmp(verify, file_data + i * VMU_BLOCK_SIZE,
+                      VMU_BLOCK_SIZE) != 0) {
                 vmufs_chain_release(fat, new_blocks, block_count);
                 errno = EIO;
                 rv = -4;
@@ -1473,7 +1473,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
                            0, total_blocks, 0, block_count, false);
 
         if(vmufs_chain_collect(&root, fat,
-                               VMUFS_BLOCK_SIZE / sizeof(*fat),
+                               VMU_BLOCK_SIZE / sizeof(*fat),
                                &old_entry, old_blocks,
                                sizeof(old_blocks) /
                                    sizeof(old_blocks[0])) < 0) {
@@ -1485,7 +1485,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
         /* Keep the old chain allocated and authoritative until a complete new
            chain has been written and its staging FAT is durable. */
         if(vmufs_chain_allocate(&root, fat,
-                                VMUFS_BLOCK_SIZE / sizeof(*fat),
+                                VMU_BLOCK_SIZE / sizeof(*fat),
                                 nd.filetype, block_count, new_blocks,
                                 sizeof(new_blocks) /
                                     sizeof(new_blocks[0])) < 0) {
@@ -1503,7 +1503,7 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
             }
 
             if(vmu_block_write(dev, new_blocks[i],
-                               file_data + i * VMUFS_BLOCK_SIZE) != 0) {
+                               file_data + i * VMU_BLOCK_SIZE) != 0) {
                 vmufs_chain_release(fat, new_blocks, block_count);
                 errno = EIO;
                 rv = -4;
@@ -1525,8 +1525,8 @@ int vmufs_write_observed(maple_device_t *dev, const char *fn,
                 goto ex;
             }
             if(vmu_block_read(dev, new_blocks[i], verify) != 0 ||
-               memcmp(verify, file_data + i * VMUFS_BLOCK_SIZE,
-                      VMUFS_BLOCK_SIZE) != 0) {
+               memcmp(verify, file_data + i * VMU_BLOCK_SIZE,
+                      VMU_BLOCK_SIZE) != 0) {
                 vmufs_chain_release(fat, new_blocks, block_count);
                 errno = EIO;
                 rv = -4;
@@ -1770,7 +1770,7 @@ int vmufs_delete_files_observed(
         chain_count += dir[index].filesize;
 
         size_t block = (size_t)index /
-                       (VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t));
+                       (VMU_BLOCK_SIZE / sizeof(vmu_dir_t));
         if(!changed_blocks[block]) {
             changed_blocks[block] = true;
             ++changed_count;
@@ -1798,7 +1798,7 @@ int vmufs_delete_files_observed(
 
         if(!changed_blocks[block])
             continue;
-        entries = dir + block * (VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t));
+        entries = dir + block * (VMU_BLOCK_SIZE / sizeof(vmu_dir_t));
         if(vmufs_dir_write_block(dev, root.dir_loc - block, entries) < 0) {
             directory_error = true;
             outcome.directory_state_uncertain = true;
@@ -1955,7 +1955,7 @@ int vmufs_repair(maple_device_t *dev, vmufs_repair_result_t *result) {
 int vmufs_rename_observed(
     maple_device_t *dev, const char *old_name, const char *new_name,
     const vmufs_transaction_observer_t *observer) {
-    uint16_t replaced_blocks[VMUFS_BLOCK_SIZE / sizeof(uint16_t)];
+    uint16_t replaced_blocks[VMU_BLOCK_SIZE / sizeof(uint16_t)];
     vmu_root_t root;
     vmu_dir_t *dir = NULL;
     uint16_t *fat = NULL;
@@ -2006,7 +2006,7 @@ int vmufs_rename_observed(
     if(new_index >= 0) {
         replaced_size = dir[new_index].filesize;
         if(vmufs_chain_collect(&root, fat,
-                               VMUFS_BLOCK_SIZE / sizeof(*fat),
+                               VMU_BLOCK_SIZE / sizeof(*fat),
                                &dir[new_index], replaced_blocks,
                                sizeof(replaced_blocks) /
                                    sizeof(replaced_blocks[0])) < 0) {
@@ -2015,9 +2015,9 @@ int vmufs_rename_observed(
         }
         same_directory_block =
             (size_t)old_index /
-                (VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t)) ==
+                (VMU_BLOCK_SIZE / sizeof(vmu_dir_t)) ==
             (size_t)new_index /
-                (VMUFS_BLOCK_SIZE / sizeof(vmu_dir_t));
+                (VMU_BLOCK_SIZE / sizeof(vmu_dir_t));
         total = same_directory_block ? 2u : 3u;
     }
     else {
