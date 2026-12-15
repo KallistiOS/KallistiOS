@@ -99,9 +99,7 @@ int fs_romdisk_mount(const char * mountpoint, const uint8_t *img, bool own_buffe
     and in-flight VFS calls to drain. Close your files before calling it, or
     arrange for another thread to close them. Never unmount from a callback
     retaining the same handler. Serialize mount/unmount/shutdown operations.
-    If the VFS
-    owns the buffer (own_buffer was true when you called the mount function)
-    then this function will also free the buffer.
+    If own_buffer was true at mount time, the VFS then frees the buffer.
 
     \param  mountpoint      The ROMFS to unmount
     \retval 0               On success
