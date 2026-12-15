@@ -32,10 +32,17 @@ static net_ipv4_stats_t ipv4_stats = { 0 };
 uint16_t __pure net_ipv4_checksum(const uint8_t *data, size_t bytes, uint16_t sum) {
     typedef uint16_t __attribute__((may_alias)) alias_u16_t;
     uint32_t acc_sum = sum;
+    int odd = 0;
 
-    /* Make sure we don't do any unaligned memory accesses */
-    if((uintptr_t)data & 1) {
-        acc_sum += *data;
+    /* Make sure we don't do any unaligned memory accesses. From an odd
+       address, the 16-bit loads below pair each byte with the next one's
+       neighbour, so every byte lands in the other half of its word: sum it
+       that way, with the first byte in the high half, and swap the result
+       back (RFC 1071 2.(B)). */
+    if(((uintptr_t)data & 1) && bytes) {
+        odd = 1;
+        acc_sum = ((sum & 0xff) << 8) | (sum >> 8);
+        acc_sum += (uint32_t)*data << 8;
         bytes--;
         data++;
     }
@@ -51,6 +58,9 @@ uint16_t __pure net_ipv4_checksum(const uint8_t *data, size_t bytes, uint16_t su
     /* Take care of any carry bits */
     while(acc_sum >> 16)
         acc_sum = (acc_sum >> 16) + (acc_sum & 0xFFFF);
+
+    if(odd)
+        acc_sum = ((acc_sum & 0xff) << 8) | (acc_sum >> 8);
 
     return (uint16_t)~acc_sum;
 }
