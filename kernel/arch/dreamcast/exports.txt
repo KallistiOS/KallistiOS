@@ -384,3 +384,5 @@ g2_dma_wait
 g2_dma_suspend
 g2_dma_resume
 g2_dma_cancel
+
+snd_mem_get_status

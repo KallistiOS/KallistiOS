@@ -21,6 +21,7 @@
 #include <dc/sound/sound.h>
 
 #include "arm/aica_cmd_iface.h"
+#include "snd_mem_reservation.h"
 
 /* Include the default firmware blob */
 #include "snd_stream_drv.c"
@@ -47,7 +48,7 @@ static struct {
 
 /* Initialize driver; note that this replaces the AICA program so that
    if you had anything else going on, it's gone now! */
-int snd_init(void) {
+static int snd_driver_init_in_transition(void) {
     size_t amt;
 
     /* Finish loading the stream driver */
@@ -68,7 +69,10 @@ int snd_init(void) {
         thd_sleep(10);
 
         /* Initialize the RAM allocator */
-        snd_mem_init(AICA_RAM_START);
+        if(snd_mem_reconfigure_init(AICA_RAM_START) < 0) {
+            spu_disable();
+            return -1;
+        }
     }
 
     initted = 1;
@@ -76,13 +80,43 @@ int snd_init(void) {
     return 0;
 }
 
-/* Shut everything down and free mem */
-void snd_shutdown(void) {
+static int snd_finish_reconfiguration(int result) {
+    int saved_errno = errno;
+    int end_result = snd_mem_reconfigure_end();
+    if(result < 0) {
+        errno = saved_errno;
+        return -1;
+    }
+    return end_result;
+}
+
+int snd_init(void) {
+    if(snd_mem_reconfigure_begin() < 0)
+        return -1;
+    return snd_finish_reconfiguration(snd_driver_init_in_transition());
+}
+
+int snd_shutdown_in_transition(void) {
+    if(snd_mem_reconfigure_require_owner() < 0)
+        return -1;
+
     if(initted) {
         spu_disable();
-        snd_mem_shutdown();
         initted = 0;
+        return snd_mem_reconfigure_shutdown();
     }
+    return 0;
+}
+
+static int snd_shutdown_checked(void) {
+    if(snd_mem_reconfigure_begin() < 0)
+        return -1;
+    return snd_finish_reconfiguration(snd_shutdown_in_transition());
+}
+
+/* The legacy void entry leaves Audio intact if a transition is refused. */
+void snd_shutdown(void) {
+    (void)snd_shutdown_checked();
 }
 
 /* Submit a request to the SH4->AICA queue; size is in uint32's */

@@ -3,6 +3,7 @@
    dc/sound/sound.h
    Copyright (C) 2002 Megan Potter
    Copyright (C) 2023, 2024 Ruslan Rostovtsev
+   Copyright (C) 2026 Joseph Black
 
 */
 
@@ -27,6 +28,7 @@ __BEGIN_DECLS
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 /** \defgroup audio_driver  Driver
     \brief                  Low-level driver for SPU and audio management
@@ -87,6 +89,26 @@ int snd_mem_init(uint32_t reserve);
     calling snd_mem_init() afterwards.
 */
 void snd_mem_shutdown(void);
+
+/** \brief Coherent sound-RAM allocator status. */
+typedef struct snd_mem_status {
+    bool initialized;          /**< Whether the allocator is initialized. */
+    uint32_t pool_base;        /**< First allocatable sound-RAM offset. */
+    uint32_t pool_size;        /**< Total bytes managed by the allocator. */
+    uint32_t allocated_bytes;  /**< Bytes currently allocated. */
+    uint32_t free_bytes;       /**< Total bytes in free extents. */
+    uint32_t largest_free;     /**< Largest contiguous free extent. */
+    uint32_t allocated_blocks; /**< Number of allocated extents. */
+    uint32_t free_blocks;      /**< Number of free extents. */
+} snd_mem_status_t;
+
+/** \brief Retrieve a coherent sound-RAM allocator snapshot.
+
+    \param status          Receives the allocator snapshot.
+    \retval 0              On success.
+    \retval -1             On error with errno set.
+*/
+int snd_mem_get_status(snd_mem_status_t *status);
 
 /** \brief  Initialize the sound system.
 

@@ -19,6 +19,8 @@
 #include <dc/net/w5500_adapter.h>
 #include <dc/vblank.h>
 #include "g2dma_internal.h"
+#include "../sound/snd_mem_reservation.h"
+#include <errno.h>
 
 static int initted = 0;
 static uint32_t sysmode;
@@ -65,9 +67,7 @@ KOS_INIT_FLAG_WEAK(maple_init, true);
 KOS_INIT_FLAG_WEAK(cdrom_init, true);
 KOS_INIT_FLAG_WEAK(cdrom_shutdown, true);
 
-int hardware_periph_init(void) {
-    /* Init sound */
-    spu_init();
+static int hardware_periph_init_rest(void) {
     if(g2_dma_init() < 0)
         return -1;
 
@@ -90,9 +90,31 @@ int hardware_periph_init(void) {
     return 0;
 }
 
+int hardware_periph_init_boot(void) {
+    spu_init_boot();
+    return hardware_periph_init_rest();
+}
+
+int hardware_periph_init(void) {
+    if(snd_mem_reconfigure_begin() < 0)
+        return -1;
+    if(spu_init_in_transition() < 0 || hardware_periph_init_rest() < 0) {
+        int error = errno;
+        (void)snd_mem_reconfigure_end();
+        errno = error;
+        return -1;
+    }
+    return snd_mem_reconfigure_end();
+}
+
 KOS_INIT_FLAG_WEAK(maple_shutdown, true);
 
 void hardware_shutdown(void) {
+    /* A live G1 writer owns its destination until retirement. */
+    if(initted == 2 && snd_mem_reconfigure_begin() < 0)
+        for(;;)
+            arch_sleep();
+
     switch(initted) {
         case 2:
             if(!KOS_PLATFORM_IS_NAOMI)
@@ -104,7 +126,9 @@ void hardware_shutdown(void) {
             if(g2_dma_shutdown_checked() < 0)
                 for(;;)
                     arch_sleep();
-            spu_shutdown();
+            if(spu_shutdown_in_transition() < 0 || snd_mem_reconfigure_end() < 0)
+                for(;;)
+                    arch_sleep();
             vid_shutdown();
             __fallthrough;
         case 1:
@@ -112,6 +136,7 @@ void hardware_shutdown(void) {
             asic_shutdown();
             __fallthrough;
         case 0:
+            initted = 0;
             return;
     }
 }

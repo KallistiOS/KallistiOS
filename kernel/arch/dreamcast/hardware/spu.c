@@ -9,6 +9,7 @@
 #include <kos/regfield.h>
 #include <arch/arch.h>
 #include <dc/spu.h>
+#include "../sound/snd_mem_reservation.h"
 #include <dc/g2bus.h>
 #include <dc/sq.h>
 #include <kos/timer.h>
@@ -355,7 +356,7 @@ void spu_master_mixer(int volume, int stereo) {
 
 /* Initialize the SPU; by default it will be left in a state of
    reset until you upload a program. */
-int spu_init(void) {
+void spu_init_boot(void) {
     /* Set the RAM mode (2MB or 8MB) and default to stereo/min volume */
     g2_write_32(SNDREGADDR(0x2800), spu_ram_mode());
 
@@ -378,15 +379,57 @@ int spu_init(void) {
 
     /* Initialize CDDA channels */
     spu_cdda_init();
+}
 
+static int spu_sound_shutdown_in_transition(void) {
+    if(snd_shutdown_in_transition() < 0)
+        return -1;
+    /* A standalone allocator may exist without the KOS sound driver. */
+    return snd_mem_reconfigure_shutdown();
+}
+
+int spu_init_in_transition(void) {
+    if(snd_mem_reconfigure_require_owner() < 0
+            || spu_sound_shutdown_in_transition() < 0)
+        return -1;
+    spu_init_boot();
     return 0;
 }
 
-/* Shutdown SPU */
-int spu_shutdown(void) {
+static void spu_clear_retired(void) {
     spu_disable();
     spu_memset_sq(0, 0, SPU_RAM_SIZE);
+}
+
+static int spu_finish_transition(int result) {
+    int error = errno;
+    int end_result = snd_mem_reconfigure_end();
+
+    if(result < 0) {
+        errno = error;
+        return -1;
+    }
+    return end_result;
+}
+
+int spu_init(void) {
+    if(snd_mem_reconfigure_begin() < 0)
+        return -1;
+    return spu_finish_transition(spu_init_in_transition());
+}
+
+int spu_shutdown_in_transition(void) {
+    if(snd_mem_reconfigure_require_owner() < 0
+            || spu_sound_shutdown_in_transition() < 0)
+        return -1;
+    spu_clear_retired();
     return 0;
+}
+
+int spu_shutdown(void) {
+    if(snd_mem_reconfigure_begin() < 0)
+        return -1;
+    return spu_finish_transition(spu_shutdown_in_transition());
 }
 
 int spu_dma_transfer(void *from, uintptr_t dest, size_t length, int block,

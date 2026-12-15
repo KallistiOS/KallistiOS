@@ -22,6 +22,7 @@
 #include <kos/platform.h>
 #include <kos/timer.h>
 #include <arch/arch.h>
+#include "../sound/snd_mem_reservation.h"
 #include <arch/rtc.h>
 #include <dc/gdb.h>
 #include <dc/cache.h>
@@ -206,7 +207,7 @@ int  __weak_symbol arch_auto_init(void) {
     KOS_INIT_FLAG_CALL(fs_romdisk_init);  /* Romdisk */
     KOS_INIT_FLAG_CALL(fs_rnd_init);      /* /dev/urandom etc. */
 
-    if(hardware_periph_init() < 0)
+    if(hardware_periph_init_boot() < 0)
         arch_panic("Peripheral initialization failed");
 
     if(!KOS_INIT_FLAG_CALL(fs_romdisk_mount_builtin))
