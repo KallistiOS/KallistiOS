@@ -49,6 +49,7 @@
 #include <png/png.h>
 #else
 #include <png.h>
+#include <kospng.h>
 #endif
 
 // Convert ARGB1555 to RGB565 - drops the A bit and G is exapanded to 6 bits

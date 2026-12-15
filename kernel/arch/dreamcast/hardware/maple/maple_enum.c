@@ -5,6 +5,7 @@
    (c)2008 Lawrence Sebald
  */
 
+#include <assert.h>
 #include <dc/maple.h>
 #include <kos/thread.h>
 
@@ -30,7 +31,7 @@ maple_device_t * maple_enum_dev(int p, int u) {
 }
 
 /* Return the Nth device of the requested type (where N is zero-indexed) */
-maple_device_t * maple_enum_type(int n, uint32 func) {
+maple_device_t * maple_enum_type(size_t n, uint32 func) {
     int p, u;
     maple_device_t *dev;
 
@@ -51,10 +52,13 @@ maple_device_t * maple_enum_type(int n, uint32 func) {
 
 /* Return the Nth device that is of the requested type and supports the list of
    capabilities given. */
-maple_device_t * maple_enum_type_ex(int n, uint32 func, uint32 cap) {
+maple_device_t * maple_enum_type_ex(size_t n, uint32 func, uint32 cap) {
     int p, u, d;
     maple_device_t *dev;
     uint32 f, tmp;
+
+    /* If func is 0 there can be no match and it doesn't work correctly for multiple/ANY func. */
+    assert_msg(__builtin_popcount(func) == 1, "func must be a single MAPLE_FUNC_ value");
 
     for(p = 0; p < MAPLE_PORT_COUNT; ++p) {
         for(u = 0; u < MAPLE_UNIT_COUNT; ++u) {
@@ -80,11 +84,6 @@ maple_device_t * maple_enum_type_ex(int n, uint32 func, uint32 cap) {
                     f <<= 1;
                     tmp <<= 1;
                 }
-
-                /* Check if the function data for the function type checks out
-                   with what it should be. */
-                cap = ((cap >> 24) & 0xFF) | ((cap >> 8) & 0xFF00) |
-                      ((cap & 0xFF00) << 8) | ((cap & 0xFF) << 24);
 
                 if((dev->info.function_data[d] & cap) == cap) {
                     if(!n)
