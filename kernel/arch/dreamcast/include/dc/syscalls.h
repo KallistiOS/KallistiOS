@@ -254,7 +254,7 @@ typedef int32_t gdc_cmd_hnd_t;
 */
 typedef enum cd_cmd_code {
     CD_CMD_CHECK_LICENSE     =  2,  /**< \brief Check license */
-    CD_CMD_REQ_SPI_CMD       =  4,  /**< \brief Request packet-interface command */
+    CD_CMD_REQ_SPI_CMD       =  4,  /**< \brief Request to Sega Packet Interface */
     CD_CMD_PIOREAD           = 16,  /**< \brief Read via PIO */
     CD_CMD_DMAREAD           = 17,  /**< \brief Read via DMA */
     CD_CMD_GETTOC            = 18,  /**< \brief Read TOC */

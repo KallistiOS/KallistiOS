@@ -1988,7 +1988,134 @@ static int wait_dma_inactive(uint64_t deadline) {
 #define G1_DMA_HALT() do { for(;;) arch_sleep(); } while(0)
 #endif
 
-#include "gdrom_aica_poll.h"
+/* This runs under one IRQ mask. TMU2 can account for one pending wrap,
+   so keep polling and retirement together well below its one-second period. */
+#define GDROM_AICA_MAX_POLL_MS 500u
+#define GDROM_AICA_RETIRE_MS 100u
+#define GDROM_AICA_FIFO_ADDR 0xa05f688cu
+#define GDROM_AICA_FIFO_MASK (FIFO_SH4 | FIFO_G2 | FIFO_AICA)
+#define GDROM_AICA_G2_START(ch) (0xa05f7818u + (ch) * 0x20u)
+#define GDROM_AICA_G2_ENABLE(ch) (0xa05f7814u + (ch) * 0x20u)
+#define GDROM_AICA_SR_MASK 0x100000f0u /* BL and IMASK */
+#define GDROM_GD_COMPLETE_MASK BIT(ASIC_EVT_GD_DMA & 31u)
+#define GDROM_GD_ERROR_MASK (BIT(ASIC_EVT_GD_DMA_ILLADDR & 31u) | \
+                            BIT(ASIC_EVT_GD_DMA_OVERRUN & 31u) | \
+                            BIT(ASIC_EVT_GD_DMA_ACCESS & 31u))
+
+/* CPU interrupts are masked, but Holly's GD events may still be enabled for
+   the ATA client. Read each changed status register twice after the clears
+   so a disappearing pending event is ordered before IRQ restore. */
+static void clear_polled_gd_dma_events(void) {
+    G1_OUT32(ASIC_ACK_A, GDROM_GD_COMPLETE_MASK);
+    G1_OUT32(ASIC_ACK_C, GDROM_GD_ERROR_MASK);
+    (void)G1_IN32(ASIC_ACK_A);
+    (void)G1_IN32(ASIC_ACK_A);
+    (void)G1_IN32(ASIC_ACK_C);
+    (void)G1_IN32(ASIC_ACK_C);
+}
+
+/* Caller owns idle G1. This helper masks IRQs before checking autonomous
+   DMA, so no SH4 or interrupt callback can introduce a G2 access mid-window.
+   It never waits on scheduler objects or reads the drive taskfile. */
+static int poll_aica_dma(uint32_t address, uint32_t bytes, uint64_t deadline,
+                         gdrom_direct_result_t *result) {
+    irq_mask_t irq_state = irq_disable();
+    uint64_t now = timer_ms_gettime64();
+    uint64_t limit = now + GDROM_AICA_MAX_POLL_MS;
+    uint64_t retire_deadline;
+    uint32_t errors = 0;
+    bool complete = false;
+    int error = 0;
+
+    if(deadline < limit)
+        limit = deadline;
+    if(now >= limit) {
+        error = ETIMEDOUT;
+        goto out;
+    }
+    /* A running watchdog could reset the machine during IRQ exclusion. */
+    if(wdt_is_enabled()) {
+        error = EBUSY;
+        goto out;
+    }
+
+    /* Never suspend another owner's channel. ENABLE also catches a channel
+       waiting for an external trigger even when its START bit is clear. */
+    for(unsigned i = 0; i < 4; ++i) {
+        if((G1_IN32(GDROM_AICA_G2_START(i)) & 1u)
+                || (G1_IN32(GDROM_AICA_G2_ENABLE(i)) & 1u)) {
+            error = EBUSY;
+            goto out;
+        }
+    }
+    if(dma_is_running(DMA_CHANNEL_1) || dma_is_running(DMA_CHANNEL_3)
+            || (G1_IN32(GDROM_AICA_FIFO_ADDR) & GDROM_AICA_FIFO_MASK)) {
+        error = EBUSY;
+        goto out;
+    }
+
+    /* Status/Reason have already acknowledged the packet-request interrupt.
+       Discard only our stale normal/error latches before arming GDST. */
+    clear_polled_gd_dma_events();
+    G1_OUT32(G1_ATA_DMA_ADDRESS, address);
+    G1_OUT32(G1_ATA_DMA_LENGTH, bytes);
+    G1_OUT32(G1_ATA_DMA_DIRECTION, G1_DMA_TO_MEMORY);
+    G1_OUT32(G1_ATA_DMA_ENABLE, 1);
+    G1_OUT32(G1_ATA_DMA_STATUS, 1);
+
+    for(;;) {
+        errors = G1_IN32(ASIC_ACK_C) & GDROM_GD_ERROR_MASK;
+        complete = (G1_IN32(ASIC_ACK_A) & GDROM_GD_COMPLETE_MASK) != 0;
+        if(errors) {
+            error = EIO;
+            break;
+        }
+        if(complete && !g1_bus_dma_in_progress())
+            break;
+        if(timer_ms_gettime64() >= limit) {
+            error = ETIMEDOUT;
+            break;
+        }
+    }
+
+    g1_bus_dma_disable();
+    retire_deadline = timer_ms_gettime64() + GDROM_AICA_RETIRE_MS;
+    while(g1_bus_dma_in_progress()
+            || (G1_IN32(GDROM_AICA_FIFO_ADDR) & GDROM_AICA_FIFO_MASK)) {
+        if(timer_ms_gettime64() >= retire_deadline) {
+            /* D05 also covers the buffered destination writes. No later
+               CPU G2 access is safe while the destination remains live. */
+            wdt_disable();
+            g1_bus_mark_faulted();
+            G1_DMA_HALT();
+        }
+    }
+
+    errors |= G1_IN32(ASIC_ACK_C) & GDROM_GD_ERROR_MASK;
+    complete |= (G1_IN32(ASIC_ACK_A) & GDROM_GD_COMPLETE_MASK) != 0;
+    result->dma_current_address = G1_IN32(G1_ATA_DMA_CURRENT_ADDR);
+    result->dma_transferred = G1_IN32(G1_ATA_DMA_CURRENT_LEN);
+    result->dma_event_seen = complete || errors;
+    if(errors & BIT(ASIC_EVT_GD_DMA_ILLADDR & 31u))
+        result->dma_event = ASIC_EVT_GD_DMA_ILLADDR;
+    else if(errors & BIT(ASIC_EVT_GD_DMA_OVERRUN & 31u))
+        result->dma_event = ASIC_EVT_GD_DMA_OVERRUN;
+    else if(errors)
+        result->dma_event = ASIC_EVT_GD_DMA_ACCESS;
+    else if(complete)
+        result->dma_event = ASIC_EVT_GD_DMA;
+    if(errors)
+        error = EIO;
+    clear_polled_gd_dma_events();
+
+out:
+    irq_restore(irq_state);
+    if(error) {
+        errno = error;
+        return -1;
+    }
+    return 0;
+}
 
 static void stop_dma_or_halt(void) {
     int saved_errno = errno;
@@ -2012,7 +2139,77 @@ static void stop_dma_or_halt(void) {
     errno = saved_errno;
 }
 
-#include "gdrom_dma_destination.h"
+typedef enum gdrom_dma_destination {
+    GDROM_DMA_DESTINATION_INVALID = 0,
+    GDROM_DMA_DESTINATION_SYSTEM_RAM,
+    GDROM_DMA_DESTINATION_VRAM,
+    GDROM_DMA_DESTINATION_GAPS_SRAM,
+    GDROM_DMA_DESTINATION_AICA
+} gdrom_dma_destination_t;
+
+static bool dma_range_contains(uint32_t address, size_t size,
+                               uint32_t lower, uint32_t upper) {
+    return address >= lower && address < upper && size <= upper - address;
+}
+
+static bool dma_destination_alias_valid(uintptr_t address) {
+    uintptr_t area = address & ~MEM_AREA_CACHE_MASK;
+
+    if(area == MEM_AREA_P1_BASE || area == MEM_AREA_P2_BASE)
+        return true;
+    if(area == MEM_AREA_P0_BASE || area == MEM_AREA_P3_BASE)
+        return !mmu_enabled();
+    return false;
+}
+
+static gdrom_dma_destination_t dma_destination_classify(
+        uintptr_t virtual_address, size_t size, bool gaps_authorized,
+        uint32_t *bus_address) {
+    uint32_t physical = (uint32_t)(virtual_address & MEM_AREA_CACHE_MASK);
+    uint32_t vram_size = hardware_sys_mode(NULL) == HW_TYPE_RETAIL
+        ? 0x00800000u : 0x01000000u;
+
+    if(!size || !dma_destination_alias_valid(virtual_address))
+        return GDROM_DMA_DESTINATION_INVALID;
+
+    if(bus_address)
+        *bus_address = physical;
+
+    /* Main RAM size is independent of retail/development VRAM capacity.
+       Preserve the existing index-mirror policy without truncating the
+       canonical upper bank on 32 MiB systems. */
+    if(dc_dma_main_ram_contains(physical, size, HW_MEMSIZE, true))
+        return GDROM_DMA_DESTINATION_SYSTEM_RAM;
+
+    if(dma_range_contains(physical, size,
+                          0x04000000u, 0x04000000u + vram_size)
+            || dma_range_contains(physical, size,
+                                  0x05000000u,
+                                  0x05000000u + vram_size))
+        return GDROM_DMA_DESTINATION_VRAM;
+
+    /* Normalize only the documented 8 MiB images. Bit 24 distinguishes
+       the 32-bit and 64-bit views and must survive the conversion. */
+    if(dma_range_contains(physical, size, 0x06000000u, 0x06800000u)
+            || dma_range_contains(physical, size, 0x07000000u, 0x07800000u)) {
+        if(bus_address)
+            *bus_address = physical - 0x02000000u;
+        return GDROM_DMA_DESTINATION_VRAM;
+    }
+
+    if(gaps_authorized
+            && dma_range_contains(physical, size, GAPS_SRAM_PHYS_BASE,
+                                   GAPS_SRAM_PHYS_BASE + GAPS_SRAM_SIZE))
+        return GDROM_DMA_DESTINATION_GAPS_SRAM;
+
+    return GDROM_DMA_DESTINATION_INVALID;
+}
+
+static bool dma_destination_cacheable(uintptr_t virtual_address,
+                                      gdrom_dma_destination_t destination) {
+    return destination == GDROM_DMA_DESTINATION_SYSTEM_RAM
+        && (virtual_address & ~MEM_AREA_CACHE_MASK) != MEM_AREA_P2_BASE;
+}
 
 static uint32_t dma_protection_value(uint32_t address, size_t size) {
     uint32_t first = (address >> 20) & 0x7fu;
@@ -2542,8 +2739,95 @@ int gdrom_direct_read_sectors_dma_aica(
                                   GDROM_DMA_DESTINATION_AICA);
 }
 
-#include "gdrom_aica_load.inc"
-#include "gdrom_aica_reservation.inc"
+int gdrom_direct_load_aica(uint32_t *sound_offset, uint32_t fad, size_t sectors,
+                           gdrom_direct_sector_type_t sector_type,
+                           uint32_t timeout, gdrom_direct_result_t *result) {
+    snd_mem_status_t pool;
+    size_t bytes = dma_range_bytes(sectors, sector_type);
+    uint32_t offset;
+
+    if(result)
+        memset(result, 0, sizeof(*result));
+    if(!sound_offset) {
+        errno = EINVAL;
+        return -1;
+    }
+    if(aica_read_args(fad, sectors, bytes, timeout) < 0)
+        return -1;
+    if(bytes > SPU_RAM_SIZE_2MB - AICA_RAM_START) {
+        errno = EFBIG;
+        return -1;
+    }
+    /* A caller-created pool may include the driver/shared prefix, or start
+       at zero (also the allocator's failure sentinel). Exclude such pools
+       before allocation. The loading phase excludes global pool reset. */
+    if(snd_mem_get_status(&pool) < 0)
+        return -1;
+    if(!pool.initialized || pool.pool_base < AICA_RAM_START
+            || pool.pool_base >= SPU_RAM_SIZE_2MB
+            || pool.pool_size > SPU_RAM_SIZE_2MB - pool.pool_base) {
+        errno = ENODEV;
+        return -1;
+    }
+    offset = snd_mem_malloc(bytes);
+    if(!offset)
+        return -1;
+
+    if(gdrom_direct_read_sectors_dma_aica(offset, fad, sectors, sector_type,
+                                         timeout, result) < 0) {
+        /* Transport can return after partial DMA, but never before stop and
+           destination drain. The block has not been published to any user. */
+        int cause = errno;
+        snd_mem_free(offset);
+        errno = cause;
+        return -1;
+    }
+    *sound_offset = offset;
+    return 0;
+}
+
+int gdrom_direct_aica_reserve(size_t bytes,
+                             gdrom_direct_aica_reservation_t *reservation) {
+    return snd_mem_reserve_wave(bytes, reservation);
+}
+
+int gdrom_direct_aica_fill(gdrom_direct_aica_reservation_t reservation,
+                          size_t byte_offset, uint32_t fad, size_t sectors,
+                          gdrom_direct_sector_type_t sector_type,
+                          uint32_t timeout, gdrom_direct_result_t *result) {
+    gdrom_direct_result_t local_result;
+    gdrom_direct_result_t *observed = result ? result : &local_result;
+    wave_write_t writer;
+    uint32_t offset;
+    size_t bytes = dma_range_bytes(sectors, sector_type);
+
+    memset(observed, 0, sizeof(*observed));
+    if(aica_read_args(fad, sectors, bytes, timeout) < 0)
+        return -1;
+    if(snd_mem_wave_begin(reservation, byte_offset, bytes, &writer, &offset) < 0)
+        return -1;
+
+    /* The allocator pins the exact span until the existing transport has
+       retired the engine and destination writes. No allocator lock spans
+       the optical command. */
+    int status = gdrom_direct_read_sectors_dma_aica(offset, fad, sectors,
+                                                   sector_type, timeout, observed);
+    int error = status < 0 ? errno : 0;
+    return snd_mem_wave_finish(writer, error, observed->transferred);
+}
+
+int gdrom_direct_aica_adopt(gdrom_direct_aica_reservation_t reservation,
+                           uint32_t *sound_offset) {
+    if(!sound_offset) {
+        errno = EINVAL;
+        return -1;
+    }
+    return snd_mem_wave_close(reservation, sound_offset);
+}
+
+int gdrom_direct_aica_discard(gdrom_direct_aica_reservation_t reservation) {
+    return snd_mem_wave_close(reservation, NULL);
+}
 
 int gdrom_direct_read_sectors_dma_gaps(
         gaps_sram_lease_t lease, size_t offset, uint32_t fad, size_t sectors,

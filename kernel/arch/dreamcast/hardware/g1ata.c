@@ -10,8 +10,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include <dc/asic.h>
 #include <dc/g1ata.h>
+#include <dc/asic.h>
 #include <dc/memory.h>
 
 #include <kos/cache.h>
@@ -31,8 +31,8 @@
    This file implements support for accessing devices over the G1 bus by the
    AT Attachment (aka ATA, PATA, or IDE) protocol. See, the GD-ROM drive is
    actually just an ATA device that implements a different packet command set
-   than the normal ATAPI set. The hardware supports two devices on the bus at
-   a time. Thus, you can
+   than the normal ATAPI set. Not only that, but Sega left everything in the
+   hardware to actually support two devices on the bus at a time. Thus, you can
    put together a very simple passthrough adapter to get a normal 40-pin IDE
    port to work with and hook up a hard drive to. In theory, you could also hook
    up various other devices including DVD drives, CD Burners, and the whole nine
@@ -63,7 +63,8 @@
    Anyway, that's enough for this wall of text...
 */
 
-/* An ATA device. For the moment, only the slave device is supported. */
+/* An ATA device. For the moment, we only support one of these, which happens to
+   be the slave device on the only ATA bus Sega gave us. */
 static struct {
     uint32_t command_sets;
     uint32_t capabilities;

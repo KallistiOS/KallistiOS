@@ -49,6 +49,11 @@
    DMA and disable interrupts. Any other treatment may cause serious
    data corruption between the ASIC and the G2 peripherals.
 
+   For more information on all of this see:
+
+   http://www.segatech.com/technical/dcblock/index.html
+   http://mc.pp.se/dc/
+
  */
 
 /* Small interrupt listing (from the two Marcus's =)
