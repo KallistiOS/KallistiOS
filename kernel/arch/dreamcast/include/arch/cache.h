@@ -5,6 +5,7 @@
    Copyright (C) 2014, 2016, 2023, 2026 Ruslan Rostovtsev
    Copyright (C) 2023 Andy Barajas
    Copyright (C) 2025 Eric Fradella
+   Copyright (C) 2026 Joseph Black
    Copyright (C) 2026 Falco Girgis
 */
 
@@ -32,6 +33,7 @@
 __BEGIN_DECLS
 
 #include <kos/regfield.h>
+#include <arch/cache_range.h>
 
 #include <stdalign.h>
 #include <stdint.h>
@@ -153,12 +155,19 @@ static inline void arch_dcache_wback_line(void *src) {
 }
 
 static inline void arch_dcache_inval_range(uintptr_t start, size_t count) {
-    uintptr_t end = start + count;
+    uintptr_t last;
 
-    start &= ~0x1f;
+    if(!arch_cache_range_cacheable(start, count, &start, &last))
+        return;
 
-    for(; start < end; start += 32)
+    for(;;) {
         arch_dcache_inval_line((void *)start);
+
+        if(start == last)
+            break;
+
+        start += 32;
+    }
 }
 
 static inline void arch_dcache_wback_all(void) {
@@ -170,17 +179,24 @@ static inline void arch_dcache_wback_all(void) {
 }
 
 static inline void arch_dcache_wback_range(uintptr_t start, size_t count) {
-    uintptr_t end = start + count;
+    uintptr_t last;
+
+    if(!arch_cache_range_cacheable(start, count, &start, &last))
+        return;
 
     if(count >= 65560) {
         /* Above this magic threshold, it's just faster to flush the whole cache. */
         arch_dcache_wback_all();
     }
     else {
-        start &= ~0x1f;
-
-        for(; start < end; start += 32)
+        for(;;) {
             arch_dcache_wback_line((void *)start);
+
+            if(start == last)
+                break;
+
+            start += 32;
+        }
     }
 }
 
@@ -206,17 +222,24 @@ static inline void arch_dcache_purge_all(void) {
 }
 
 static inline void arch_dcache_purge_range(uintptr_t start, size_t count) {
-    uintptr_t end = start + count;
+    uintptr_t last;
+
+    if(!arch_cache_range_cacheable(start, count, &start, &last))
+        return;
 
     if(count >= 39936) {
         /* Above this magic threshold, it's just faster to purge the whole cache. */
         arch_dcache_purge_all();
     }
     else {
-        start &= ~0x1f;
-
-        for(; start < end; start += 32)
+        for(;;) {
             arch_dcache_purge_line((void *)start);
+
+            if(start == last)
+                break;
+
+            start += 32;
+        }
     }
 }
 

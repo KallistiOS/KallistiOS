@@ -369,3 +369,11 @@ mmu_map_get_callback
 mmu_map_set_callback
 mmu_init
 mmu_shutdown
+
+asic_evt_request_threaded_handler
+asic_evt_remove_handler
+asic_evt_claim
+asic_evt_claim_mask
+asic_evt_claim_unmask
+asic_evt_release
+asic_evt_get_status
