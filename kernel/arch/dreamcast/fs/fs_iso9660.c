@@ -647,8 +647,7 @@ static int init_percd(void) {
             ? GDROM_DIRECT_SECTOR_MODE2_FORM1
             : GDROM_DIRECT_SECTOR_MODE1;
 
-        /* Match upstream KOS: mount only the low-density data area. Disc
-           identification does not opt into unsupported GD program reads. */
+        /* Mount only the low-density data area, even on a GD-ROM. */
         if(gdrom_direct_read_toc(
                 &toc, false,
                 ISO_DIRECT_COMMAND_TIMEOUT_MS, NULL) < 0)
@@ -1274,7 +1273,7 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
 }
 
 /* Close a file or directory */
-static int iso_close(void *h) {
+static int iso_close(void * h) {
     iso_fd_t *fd = h;
 
     mutex_lock(&fh_mutex);

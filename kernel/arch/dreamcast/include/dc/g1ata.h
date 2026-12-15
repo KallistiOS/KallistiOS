@@ -14,7 +14,8 @@
     including the flashrom and the GD-ROM drive. The interesting piece here is
     that the GD-ROM drive itself is actually an ATA device.
 
-    This ATA port supports access to both a master and slave device. The GD-ROM drive should always be the master device
+    Luckily, Sega left everything in place to access both a master and slave
+    device on this ATA port. The GD-ROM drive should always be the master device
     on the chain, but you can hook up a hard drive or some other device as a
     slave. The functions herein are for accessing just such a slave device.
 
@@ -176,26 +177,22 @@ int g1_dma_in_progress(void);
 /** \brief   Lock the G1 ATA mutex.
     \ingroup g1ata
 
-    This function locks the mutex that arbitrates access to the ATA bus. You
-    should never have to do this on your own unless you're accessing devices
-    manually yourself.
+    Claims the G1 bus shared with the GD-ROM and firmware. The ATA
+    driver takes this lock internally.
 
     \return                 0 on success, -1 on failure.
-    \note                   Failure conditions are exactly the same as the
-                            `mutex_lock()` function.
+    \note                   A faulted bus sets errno to EIO.
 */
 int g1_ata_mutex_lock(void);
 
 /** \brief   Unlock the G1 ATA mutex.
     \ingroup g1ata
 
-    This function unlocks the mutex that arbitrates access to the ATA bus. You
-    should never have to do this on your own unless you're accessing devices
-    manually yourself.
+    Releases the shared G1 bus after restoring the master device on
+    retail systems.
 
     \return                 0 on success, -1 on failure.
-    \note                   Failure conditions are exactly the same as the
-                            \ref mutex_unlock() function.
+    \note                   A faulted bus or failed device restore sets errno to EIO.
 */
 int g1_ata_mutex_unlock(void);
 
