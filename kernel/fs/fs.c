@@ -309,9 +309,9 @@ file_t fs_open_handle(vfs_handler_t *vfs, void *vhnd) {
     return fd;
 }
 
-/* Returns a file handle for a given fd, or NULL if the parameters
-   are not valid. */
-static fs_hnd_t *fs_map_hnd_ref(file_t fd) {
+/* Retain the handle before dropping fd_mutex. The caller releases this
+   reference with fs_hnd_cleanup when the operation finishes. */
+static fs_hnd_t *fs_map_hnd(file_t fd) {
     fs_hnd_t *hnd;
 
     if(fd < 0 || fd >= FD_SETSIZE || fd == FILEHND_INVALID) {
@@ -494,7 +494,7 @@ int fs_close(file_t fd) {
 /* The rest of these pretty much map straight through */
 ssize_t fs_read(file_t fd, void *buffer, size_t cnt) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -508,7 +508,7 @@ ssize_t fs_read(file_t fd, void *buffer, size_t cnt) {
 
 ssize_t fs_write(file_t fd, const void *buffer, size_t cnt) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -522,7 +522,7 @@ ssize_t fs_write(file_t fd, const void *buffer, size_t cnt) {
 
 off_t fs_seek(file_t fd, off_t offset, int whence) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -543,7 +543,7 @@ off_t fs_seek(file_t fd, off_t offset, int whence) {
 
 _off64_t fs_seek64(file_t fd, _off64_t offset, int whence) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -564,7 +564,7 @@ _off64_t fs_seek64(file_t fd, _off64_t offset, int whence) {
 
 off_t fs_tell(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -585,7 +585,7 @@ off_t fs_tell(file_t fd) {
 
 _off64_t fs_tell64(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -606,7 +606,7 @@ _off64_t fs_tell64(file_t fd) {
 
 ssize_t fs_total(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -627,7 +627,7 @@ ssize_t fs_total(file_t fd) {
 
 int64_t fs_total64(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -662,7 +662,7 @@ static const dirent_t dotdot_dirent = {
 
 const dirent_t *fs_readdir(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
     const dirent_t *dirent;
 
     if(!h) return NULL;
@@ -696,7 +696,7 @@ const dirent_t *fs_readdir(file_t fd) {
 
 int fs_vioctl(file_t fd, int cmd, va_list ap) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -725,7 +725,8 @@ static void fs_vfs_cleanup(vfs_handler_t **handler) {
     errno = saved_errno;
 }
 
-static vfs_handler_t *fs_verify_handler_ref(const char *fn) {
+/* Hold the mount through the path operation. Pair with fs_vfs_cleanup. */
+static vfs_handler_t *fs_verify_handler(const char *fn) {
     nmmgr_handler_t *nh = nmmgr_lookup_ref(fn);
 
     if(nh == NULL)
@@ -749,14 +750,14 @@ int fs_rename(const char *fn1, const char *fn2) {
         return -1;
 
     /* Look for handlers */
-    fh1 = fs_verify_handler_ref(rfn1);
+    fh1 = fs_verify_handler(rfn1);
 
     if(fh1 == NULL) {
         errno = ENOENT;
         return -1;
     }
 
-    fh2 = fs_verify_handler_ref(rfn2);
+    fh2 = fs_verify_handler(rfn2);
 
     if(fh2 == NULL) {
         errno = ENOENT;
@@ -785,7 +786,7 @@ int fs_unlink(const char *fn) {
         return -1;
 
     /* Look for a handler */
-    cur = fs_verify_handler_ref(rfn);
+    cur = fs_verify_handler(rfn);
 
     if(cur == NULL) return 1;
 
@@ -813,7 +814,7 @@ const char *fs_getwd(void) {
 
 void *fs_mmap(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return NULL;
 
@@ -827,7 +828,7 @@ void *fs_mmap(file_t fd) {
 
 int fs_complete(file_t fd, ssize_t *rv) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -847,7 +848,7 @@ int fs_mkdir(const char *fn) {
         return -1;
 
     /* Look for a handler */
-    cur = fs_verify_handler_ref(rfn);
+    cur = fs_verify_handler(rfn);
 
     if(cur == NULL) return -1;
 
@@ -867,7 +868,7 @@ int fs_rmdir(const char *fn) {
         return -1;
 
     /* Look for a handler */
-    cur = fs_verify_handler_ref(rfn);
+    cur = fs_verify_handler(rfn);
 
     if(cur == NULL) return -1;
 
@@ -881,7 +882,7 @@ int fs_rmdir(const char *fn) {
 
 static int fs_vfcntl(file_t fd, int cmd, va_list ap) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -912,14 +913,14 @@ int fs_link(const char *path1, const char *path2) {
         return -1;
 
     /* Look for handlers */
-    fh1 = fs_verify_handler_ref(rfn1);
+    fh1 = fs_verify_handler(rfn1);
 
     if(!fh1) {
         errno = ENOENT;
         return -1;
     }
 
-    fh2 = fs_verify_handler_ref(rfn2);
+    fh2 = fs_verify_handler(rfn2);
 
     if(!fh2) {
         errno = ENOENT;
@@ -949,7 +950,7 @@ int fs_symlink(const char *path1, const char *path2) {
         return -1;
 
     /* Look for the handler */
-    vfs = fs_verify_handler_ref(rfn);
+    vfs = fs_verify_handler(rfn);
 
     if(!vfs) {
         errno = ENOENT;
@@ -973,7 +974,7 @@ ssize_t fs_readlink(const char *path, char *buf, size_t bufsize) {
         return -1;
 
     /* Look for the handler */
-    vfs = fs_verify_handler_ref(fullpath);
+    vfs = fs_verify_handler(fullpath);
 
     if(!vfs) {
         errno = ENOENT;
@@ -1018,7 +1019,7 @@ int fs_stat(const char *path, struct stat *st, int flag) {
     }
 
     /* Look for the handler */
-    vfs = fs_verify_handler_ref(fullpath);
+    vfs = fs_verify_handler(fullpath);
 
     if(!vfs) {
         errno = ENOENT;
@@ -1046,7 +1047,7 @@ int fs_stat(const char *path, struct stat *st, int flag) {
 
 int fs_rewinddir(file_t fd) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
@@ -1067,7 +1068,7 @@ int fs_rewinddir(file_t fd) {
 
 int fs_fstat(file_t fd, struct stat *st) {
     fs_hnd_t *h __attribute__((cleanup(fs_hnd_cleanup))) =
-        fs_map_hnd_ref(fd);
+        fs_map_hnd(fd);
 
     if(!h) return -1;
 
