@@ -1297,6 +1297,9 @@ void fs_iso9660_init(void) {
 
 /* De-init the file system */
 void fs_iso9660_shutdown(void) {
+    if(nmmgr_handler_remove(&vh.nmmgr) < 0)
+        return;
+
     /* De-register with vblank */
     vblank_handler_remove(iso_vblank_hnd);
 
@@ -1306,6 +1309,4 @@ void fs_iso9660_shutdown(void) {
 
     /* Free muteces */
     mutex_destroy(&iso_mutex);
-
-    nmmgr_handler_remove(&vh.nmmgr);
 }

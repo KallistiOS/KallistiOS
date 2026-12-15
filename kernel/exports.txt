@@ -218,3 +218,9 @@ arch_stk_trace_at
 # Timers
 timer_primary_set_callback
 timer_primary_wakeup
+
+nmmgr_lookup_ref
+nmmgr_handler_retain
+nmmgr_handler_release
+nmmgr_handler_remove_timed
+nmmgr_handler_get_path
