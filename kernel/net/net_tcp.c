@@ -1690,6 +1690,15 @@ static int net_tcp_setsockopt(net_socket_t *hnd, int level, int option_name,
                     else if(tmp > 65535)
                         tmp = 65535;
 
+                    /* Before connect() or accept() there is no buffer yet:
+                       keep the size for them to allocate. Allocating it here
+                       would leak it (connect() allocates its own) or hold it
+                       on a listening socket, which never uses it. */
+                    if(!sock->data.rcvbuf) {
+                        sock->rcvbuf_sz = tmp;
+                        goto ret_success;
+                    }
+
                     new_ptr = realloc(sock->data.rcvbuf, tmp);
                     if(!new_ptr)
                         goto ret_nomem;
@@ -1710,6 +1719,12 @@ static int net_tcp_setsockopt(net_socket_t *hnd, int level, int option_name,
                         tmp = 2048;
                     else if(tmp > 1024 * 1024)
                         tmp = 1024 * 1024;
+
+                    /* As SO_RCVBUF's */
+                    if(!sock->data.sndbuf) {
+                        sock->sndbuf_sz = tmp;
+                        goto ret_success;
+                    }
 
                     new_ptr = realloc(sock->data.sndbuf, tmp);
                     if(!new_ptr) {
