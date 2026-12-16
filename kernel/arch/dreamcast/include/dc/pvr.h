@@ -710,9 +710,19 @@ typedef struct {
 
     /** \brief  Disable vertex buffer double-buffering.
 
-        Use only one single vertex buffer. This means that the PVR must finish
-        rendering before the Tile Accelerator is used to prepare a new frame;
-        but it allows using much smaller vertex buffers. */
+        Use only one vertex buffer, OPB set and tile matrix instead of two.
+        There are still two frame buffers, so display stays double-buffered.
+
+        This frees a lot of VRAM: for the same vertex_buf_size, more texture
+        RAM is available; or vertex_buf_size can be raised (up to nearly 4MB)
+        to fit more geometry per frame. Each byte of vertex buffer still costs
+        two bytes of texture RAM.
+
+        The cost is that the Tile Accelerator cannot prepare the next frame
+        while the PVR is rendering the current one: the first submission of
+        each scene waits for the previous render to finish, so TA and render
+        time add up instead of overlapping. Use this when VRAM-limited, not
+        when GPU-bound. */
     int     vbuf_doublebuf_disabled;
 
 } pvr_init_params_t;
