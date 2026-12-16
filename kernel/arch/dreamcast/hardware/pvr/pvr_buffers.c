@@ -92,6 +92,10 @@ static void pvr_init_tile_matrix(int which, bool presort) {
 
         [vertex_buffer | object pointer buffers | tilematrix header | tile matrix]
 
+        With a single vertex buffer, the vertex buffer instead sits alone in
+        the first half of VRAM and the rest in the second half (see
+        pvr_allocate_buffers).
+
         This is the tile matrix setup.
     */
 
@@ -161,6 +165,10 @@ The other confusing thing is that texture ram is a 64-bit multiplexed space
 rather than a copy of the flat 32-bit VRAM. So in order to maximize the
 available texture RAM, the PVR structures for the two frames are broken
 up and placed at 0x000000 and 0x400000.
+
+With a single vertex buffer, only one set of TA structures is needed, so
+it is spread across both halves instead, and each frame buffer goes in
+whichever half has more room.
 
 */
 void pvr_allocate_buffers(const pvr_init_params_t *params) {
@@ -308,6 +316,52 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
 
     /* Texture ram is whatever is left */
     pvr_state.texture_base = (outaddr - 0x400000) * 2;
+
+    /* With a single vertex buffer, only set 0's TA structures are ever used,
+       so set 1's copy at 0x400000 is wasted, and since textures start at the
+       same offset in both halves, that space can't hold textures either.
+       Re-lay set 0 out across both halves instead: the vertex buffer alone
+       in half 0, the OPBs and tile matrix in half 1, and each frame buffer
+       in whichever half is less full. */
+    if(!pvr_state.vbuf_doublebuf) {
+        uint32_t half0, half1, delta;
+
+        buf = pvr_state.ta_buffers;
+
+        /* Half 0: the vertex buffer, already at 0 */
+        half0 = __align_up(buf->vertex_size, 128);
+
+        /* Half 1: move the OPBs and tile matrix up from half 0 */
+        delta = 0x400000 - buf->opb;
+        buf->opb += delta;
+        for(j = 0; j < PVR_OPB_COUNT; j++)
+            buf->opb_addresses[j] += delta;
+        buf->tile_matrix += delta;
+        half1 = __align_up(buf->tile_matrix + buf->tile_matrix_size, 128) - 0x400000;
+
+        /* Each frame buffer goes in whichever half is less full */
+        for(i = 0; i < 2; i++) {
+            fbuf = pvr_state.frame_buffers + i;
+
+            if(half0 <= half1) {
+                fbuf->frame = half0;
+                half0 = __align_up(half0 + fbuf->frame_size, 128);
+            }
+            else {
+                fbuf->frame = 0x400000 + half1;
+                half1 = __align_up(half1 + fbuf->frame_size, 128);
+            }
+        }
+
+        assert_msg(half0 <= 0x400000 && half1 <= 0x400000,
+                   "PVR buffers do not fit in VRAM");
+
+        /* Set 1 is never used in this mode; keep it a copy of set 0 */
+        pvr_state.ta_buffers[1] = pvr_state.ta_buffers[0];
+
+        /* Texture ram starts above the fuller of the two halves */
+        pvr_state.texture_base = (half0 > half1 ? half0 : half1) * 2;
+    }
 
 #if 0
     dbglog(DBG_KDEBUG, "pvr: initialized PVR buffers:\n");
