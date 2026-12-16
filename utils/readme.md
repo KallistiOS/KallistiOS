@@ -18,7 +18,6 @@ This directory contains a number of PC-side tools used for a variety of purposes
 - [**kmgenc**](kmgenc/): Stores images as PVR textures in a KMG container
 - [**ldscripts**](ldscripts/): Linker scripts used by KallistiOS's build system
 - [**makeip**](makeip/): Generates Initial Program bootstrap files (IP.BIN)
-- [**makejitter**](makejitter/): Creates jitter tables
 - [**naomibintool**](naomibintool/): Builds a NAOMI ROM from ELF or BIN files
 - [**naominetboot**](naominetboot/): Uploads a program to a NAOMI NetDIMM
 - [**rdtest**](rdtest/): A PC-based romdisk driver for testing KOS romdisk filesystem code
