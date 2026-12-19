@@ -1,23 +1,8 @@
 # KallistiOS Toolchain Builder (kos-chain)
 
-build: build-done
+build: build-gcc
 build-gcc: build-gcc-pass2
 build-newlib: build-newlib-only fixup-newlib
-
-fixup_newlib_stamp = fixup-newlib.stamp
-build-done: build-gcc
-	@if test -f "$(fixup_newlib_stamp)"; then \
-		echo ""; \
-		echo ""; \
-		echo "                              *** W A R N I N G ***"; \
-		echo ""; \
-		echo "    Be careful when upgrading KallistiOS or your toolchain!"; \
-		echo "    You need to fixup-newlib again as the 'ln' utility is not working"; \
-		echo "    properly on MinGW/MSYS and MinGW-w64/MSYS2 environments!"; \
-		echo ""; \
-		echo "    See ./doc/mingw/ for details."; \
-		echo ""; \
-	fi;
 
 # Ensure that, no matter where we enter, prefix and target are set correctly.
 build_targets = build-binutils build-gcc build-gcc-pass1 \

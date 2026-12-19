@@ -1,7 +1,7 @@
 # KallistiOS Toolchain Builder (kos-chain)
 
 # kos_base is equivalent of KOS_BASE (contains include/ and kernel/)
-kos_base = $(CURDIR)/../..
+kos_base = $(realpath $(CURDIR)/../..)
 
 # Various directories
 install       = $(toolchain_path)/bin
