@@ -56,11 +56,19 @@ vblhnd_t *vblank_handler_add(asic_evt_handler hnd, void *data) {
 }
 
 void vblank_handler_remove(vblhnd_t *handle) {
+    vblhnd_t *c;
+
     /* Ensure thread safety for tailq access */
     irq_disable_scoped();
 
-    TAILQ_REMOVE(&vblhnds, handle, listent);
-    free(handle);
+    /* Find the handle, and remove it if present */
+    TAILQ_FOREACH(c, &vblhnds, listent) {
+        if(c == handle) {
+            TAILQ_REMOVE(&vblhnds, handle, listent);
+            free(handle);
+            return;
+        }
+    }
 }
 
 int vblank_init(void) {
