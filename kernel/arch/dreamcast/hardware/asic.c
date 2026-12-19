@@ -146,6 +146,7 @@ asic_evt_handler_entry_t asic_evt_set_handler(uint16_t code, asic_evt_handler hn
 static void handler_irq9(irq_t source, irq_context_t *context, void *data) {
     const asic_evt_handler_entry_t (*const handlers)[ASIC_EVT_REG_HNDS] = data;
     const asic_evt_handler_entry_t *entry;
+    volatile uint32_t *addr = (uint32_t *)ASIC_ACK_A;
     uint8_t reg, i;
 
     (void)source;
@@ -154,11 +155,12 @@ static void handler_irq9(irq_t source, irq_context_t *context, void *data) {
     /* Go through each event register and look for pending events */
     for(reg = 0; reg < ASIC_EVT_REGS; reg++) {
         /* Read the event mask and clear pending */
-        uint32_t addr = ASIC_ACK_A + (reg * 0x4);
-        uint32_t mask = atomic_fetch_add((atomic_uint *)addr, 0);
+        uint32_t mask = addr[reg];
 
         /* Short circuit going through the table if none on this reg */
         if(mask == 0) continue;
+
+        addr[reg] = mask;
 
         /* Search for relevant handlers */
         for(i = 0; i < ASIC_EVT_REG_HNDS; i++) {
@@ -211,9 +213,9 @@ void asic_evt_enable(uint16_t code, uint8_t irqlevel) {
 static void asic_evt_init(void) {
     /* Clear any pending interrupts and disable all events */
     asic_evt_disable_all();
-    atomic_store((atomic_uint *)ASIC_ACK_A, 0xffffffff);
-    atomic_store((atomic_uint *)ASIC_ACK_B, 0xffffffff);
-    atomic_store((atomic_uint *)ASIC_ACK_C, 0xffffffff);
+    *(uint32_t *)ASIC_ACK_A = 0xffffffff;
+    *(uint32_t *)ASIC_ACK_B = 0xffffffff;
+    *(uint32_t *)ASIC_ACK_C = 0xffffffff;
 
     /* Clear out the event table */
     memset(asic_evt_handlers, 0, sizeof(asic_evt_handlers));
