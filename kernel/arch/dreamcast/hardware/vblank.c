@@ -56,11 +56,22 @@ vblhnd_t *vblank_handler_add(asic_evt_handler hnd, void *data) {
 }
 
 void vblank_handler_remove(vblhnd_t *handle) {
+    vblhnd_t *t;
+
     /* Ensure thread safety for tailq access */
     irq_disable_scoped();
 
-    TAILQ_REMOVE(&vblhnds, handle, listent);
-    free(handle);
+    /* Only a handler still in the list: vblank_shutdown() frees them all,
+       and the owners that shut down after it (fs_iso9660, the PVR in
+       arch_auto_shutdown) must find theirs gone, not unlink and free it
+       again. */
+    TAILQ_FOREACH(t, &vblhnds, listent) {
+        if(t == handle) {
+            TAILQ_REMOVE(&vblhnds, t, listent);
+            free(t);
+            return;
+        }
+    }
 }
 
 int vblank_init(void) {
