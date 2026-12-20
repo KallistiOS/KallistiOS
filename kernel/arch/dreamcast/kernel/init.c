@@ -286,10 +286,6 @@ void arch_main(void) {
     /* Enable caches */
     cache_write_ccr((uint32_t)~0, CCR_DEFAULT);
 
-    /* Init then set newlib's reent, for errno usage */
-    _REENT_INIT_PTR(&nonthread_reent);
-    _impure_ptr = &nonthread_reent;
-
     dma_init();
 
     /* Ensure the WDT is not enabled from a previous session */
@@ -304,6 +300,13 @@ void arch_main(void) {
 
     /* Clear out the BSS area */
     memset(_bss_start, 0, (uintptr_t)end - (uintptr_t)_bss_start);
+
+    /* Init then set newlib's reent, for errno and stdio usage. (After the
+       BSS is cleared: nonthread_reent lives there, and clearing it after
+       the init left its stdio pointers NULL, so a printf before
+       thd_init() wrote through a NULL FILE and hung.) */
+    _REENT_INIT_PTR(&nonthread_reent);
+    _impure_ptr = &nonthread_reent;
 
     /* Do auto-init stuff */
     arch_auto_init();
