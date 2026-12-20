@@ -1,7 +1,7 @@
 # KallistiOS Toolchain Builder (kos-chain)
 
 __comma:=,
-__libgcc=$(foreach item,$(addprefix -,$(subst $(__comma), ,$(precision_modes))) "",$(shell $(toolchain_path)/bin/$(target)-gcc $(item) -print-file-name=libgcc.a))
+__libgcc=$(foreach item,$(addprefix -,$(subst $(__comma), ,$(precision_modes))) -O,$(shell $(toolchain_path)/bin/$(target)-gcc $(item) -print-file-name=libgcc.a))
 
 $(build_gcc_pass2): build = build-gcc-$(target)-$(gcc_ver)-pass2
 $(build_gcc_pass2): logdir
