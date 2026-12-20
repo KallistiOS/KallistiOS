@@ -61,10 +61,7 @@ void vblank_handler_remove(vblhnd_t *handle) {
     /* Ensure thread safety for tailq access */
     irq_disable_scoped();
 
-    /* Only a handler still in the list: vblank_shutdown() frees them all,
-       and the owners that shut down after it (fs_iso9660, the PVR in
-       arch_auto_shutdown) must find theirs gone, not unlink and free it
-       again. */
+    /* Find the handle, and remove it if present */
     TAILQ_FOREACH(t, &vblhnds, listent) {
         if(t == handle) {
             TAILQ_REMOVE(&vblhnds, t, listent);
