@@ -125,7 +125,7 @@ int genwait_wake_thd(const void *obj, kthread_t *thd, int err) __nonnull((2));
 
 /** \cond */
 /* Look for timed out genwait_wait() calls */
-void genwait_check_timeouts(uint64_t now);
+unsigned int genwait_check_timeouts(uint64_t now);
 
 /* Initialize the genwait system */
 int genwait_init(void);
