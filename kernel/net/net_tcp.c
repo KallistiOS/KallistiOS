@@ -188,6 +188,18 @@ struct tcp_sock {
             struct tcp_ooo_seg ooo[TCP_OOO_MAX];
             int ooo_count;
             uint8_t ack_pending;    /* segments since last ACK */
+
+            /* Retransmission timeout from the measured round trip, in ms
+               (RFC 6298). One segment is timed at a time (rtt_seq, sent at
+               rtt_sent), and none that was retransmitted (Karn's rule). rto
+               is 0 until the first sample. */
+            uint64_t rtt_sent;
+            uint32_t rtt_seq;
+            int32_t srtt;
+            int32_t rttvar;
+            uint16_t rto;
+            uint8_t rtt_timing;
+            uint8_t rtt_valid;
         } data;
     };
 };
@@ -209,8 +221,18 @@ static rw_semaphore_t tcp_sem = RWSEM_INITIALIZER;
    to be 15 seconds, since that's what Mac OS X does. */
 #define TCP_DEFAULT_MSL     15000
 
-/* Default retransmission timeout (in milliseconds). */
+/* Default retransmission timeout (in milliseconds). This is used until the
+   first round trip has been measured, and is also the most the measured
+   timeout can back off to. */
 #define TCP_DEFAULT_RTTO    2000
+
+/* Least retransmission timeout (in milliseconds). RFC 6298 2.4 asks for one
+   second, but allows less; Linux uses 200 ms. */
+#define TCP_MIN_RTTO        250
+
+/* The retransmission timeout of a connection */
+#define TCP_RTTO(sock) \
+    ((sock)->data.rto ? (sock)->data.rto : TCP_DEFAULT_RTTO)
 
 /* Default hop limit (or ttl for IPv4) for new sockets */
 #define TCP_DEFAULT_HOPS    64
@@ -260,6 +282,7 @@ static rw_semaphore_t tcp_sem = RWSEM_INITIALIZER;
 #define SEQ_GE(x, y)    (((int32_t)((x) - (y))) >= 0)
 
 #define MAX(x, y)       ((x) > (y) ? (x) : (y))
+#define MIN(x, y)       ((x) < (y) ? (x) : (y))
 
 /* Forward declarations */
 static fs_socket_proto_t proto;
@@ -2346,7 +2369,23 @@ static void tcp_send_data(struct tcp_sock *sock, int resend) {
                           &sock->remote_addr.sin6_addr);
     }
 
-    sock->data.timer = timer_ms_gettime64();
+    /* The retransmission timer runs from the oldest unacknowledged segment
+       (RFC 6298 5.1): sending more data behind it does not restart it. */
+    if(resend || sock->data.snd.nxt == sock->data.snd.una)
+        sock->data.timer = timer_ms_gettime64();
+
+    if(resend) {
+        /* No round trip sample from a retransmitted segment (Karn), and
+           back off (RFC 6298 5.5). */
+        sock->data.rtt_timing = 0;
+        sock->data.rto = MIN(2 * TCP_RTTO(sock), TCP_DEFAULT_RTTO);
+    }
+    else if(!sock->data.rtt_timing && seq != sock->data.snd.nxt) {
+        sock->data.rtt_timing = 1;
+        sock->data.rtt_seq = seq;
+        sock->data.rtt_sent = timer_ms_gettime64();
+    }
+
     sock->data.sndbuf_head = head;
     sock->data.snd.nxt = seq;
 }
@@ -2811,6 +2850,32 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
         s->poll_pending |= (POLLWRNORM | POLLWRBAND);
         cond_signal(&s->data.send_cv);
 
+        /* New data was acknowledged: restart the retransmission timer
+           (RFC 6298 5.3), and take a round trip sample if the timed segment
+           is covered (RFC 6298 2.2-2.3). */
+        s->data.timer = timer_ms_gettime64();
+
+        if(s->data.rtt_timing && SEQ_GE(ack, s->data.rtt_seq)) {
+            int32_t sample = (int32_t)(s->data.timer - s->data.rtt_sent);
+            int32_t rto;
+
+            if(!s->data.rtt_valid) {
+                s->data.srtt = sample;
+                s->data.rttvar = sample / 2;
+                s->data.rtt_valid = 1;
+            }
+            else {
+                int32_t err = s->data.srtt - sample;
+
+                s->data.rttvar = (3 * s->data.rttvar + (err < 0 ? -err : err)) / 4;
+                s->data.srtt = (7 * s->data.srtt + sample) / 8;
+            }
+
+            rto = s->data.srtt + MAX(TCP_POLL_PERIOD_MS, 4 * s->data.rttvar);
+            s->data.rto = (uint16_t)MIN(MAX(rto, TCP_MIN_RTTO), TCP_DEFAULT_RTTO);
+            s->data.rtt_timing = 0;
+        }
+
         if(s->data.sndbuf_acked >= s->sndbuf_sz)
             s->data.sndbuf_acked -= s->sndbuf_sz;
 
@@ -3186,7 +3251,7 @@ static void net_tcp_job(workqueue_t *wq, workqueue_job_t *job) {
                 }
 
                 if(i->data.sndbuf_cur_sz &&
-                        i->data.timer + TCP_DEFAULT_RTTO <= timer) {
+                        i->data.timer + TCP_RTTO(i) <= timer) {
                     tcp_send_data(i, 1);
                 }
                 else if(!i->data.sndbuf_cur_sz &&
