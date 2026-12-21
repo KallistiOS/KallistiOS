@@ -2604,27 +2604,40 @@ static int synsent_pkt(netif_t *src, const struct in6_addr *srca,
     return 0;
 }
 
-/* Buffer an out-of-order segment: copy data to the correct offset in
-   the circular receive buffer, and record the range in the OOO table. */
-/* Returns 0 on success, -1 if table is full (data NOT buffered). */
+/* Buffer an out-of-order segment. process_pkt has trimmed it to the window,
+   so it fits in the free part of the circular receive buffer: copy it to its
+   offset there and merge its range into the OOO table. The window is not
+   charged for it until rcv.nxt reaches it. Returns 0, or -1 if the table is
+   full (data NOT buffered). */
 static int tcp_ooo_add(struct tcp_sock *s, uint32_t seq, size_t sz,
                         const uint8_t *data) {
+    uint32_t start = seq, end = seq + (uint32_t)sz;
+    uint32_t offset;
+    int i;
+
+    /* Merge every range this one overlaps or touches */
+    for(i = 0; i < s->data.ooo_count; i++) {
+        uint32_t ooo_end = s->data.ooo[i].seq + s->data.ooo[i].len;
+
+        if(SEQ_LE(s->data.ooo[i].seq, end) && SEQ_GE(ooo_end, start)) {
+            if(SEQ_LT(s->data.ooo[i].seq, start))
+                start = s->data.ooo[i].seq;
+
+            if(SEQ_GT(ooo_end, end))
+                end = ooo_end;
+
+            s->data.ooo[i] = s->data.ooo[--s->data.ooo_count];
+            --i;
+        }
+    }
+
+    /* Nothing merged and no room: the table is unchanged */
     if(s->data.ooo_count >= TCP_OOO_MAX)
         return -1;
 
-    /* Reject duplicates — if this segment overlaps with an existing
-       OOO entry, skip it. Without this check, retransmitted OOO
-       segments decrement rcv.wnd repeatedly, eventually leaking
-       the window to zero and deadlocking the connection. */
-    for(int i = 0; i < s->data.ooo_count; i++) {
-        uint32_t ooo_end = s->data.ooo[i].seq + s->data.ooo[i].len;
-        if(SEQ_GE(seq, s->data.ooo[i].seq) && SEQ_LT(seq, ooo_end))
-            return -1;
-    }
-
     /* Place data at correct offset in the circular buffer */
-    uint32_t gap = (uint32_t)(seq - s->data.rcv.nxt);
-    uint32_t offset = (s->data.rcvbuf_tail + gap) % s->rcvbuf_sz;
+    offset = (s->data.rcvbuf_tail + (uint32_t)(seq - s->data.rcv.nxt)) %
+             s->rcvbuf_sz;
 
     if(offset + sz <= s->rcvbuf_sz) {
         memcpy(s->data.rcvbuf + offset, data, sz);
@@ -2635,41 +2648,32 @@ static int tcp_ooo_add(struct tcp_sock *s, uint32_t seq, size_t sz,
         memcpy(s->data.rcvbuf, data + first, sz - first);
     }
 
-    s->data.ooo[s->data.ooo_count].seq = seq;
-    s->data.ooo[s->data.ooo_count].len = (uint16_t)sz;
+    s->data.ooo[s->data.ooo_count].seq = start;
+    s->data.ooo[s->data.ooo_count].len = (uint16_t)(end - start);
     s->data.ooo_count++;
     return 0;
 }
 
-/* After an in-order segment advances rcv.nxt, check if any buffered
-   OOO segments are now contiguous and can be consumed. Returns total
-   additional bytes consumed (data already in the buffer). */
+/* After an in-order segment advances rcv.nxt, consume every buffered range
+   that now starts at or before it, and drop those wholly behind it. Returns
+   the bytes rcv.nxt moved (the data is in the buffer already). */
 static uint32_t tcp_ooo_consume(struct tcp_sock *s) {
     uint32_t total = 0;
-    int changed;
+    int i;
 
-    do {
-        changed = 0;
-        for(int i = 0; i < s->data.ooo_count; i++) {
-            uint32_t seg_end = s->data.ooo[i].seq + s->data.ooo[i].len;
+    for(i = 0; i < s->data.ooo_count; i++) {
+        uint32_t seg_end = s->data.ooo[i].seq + s->data.ooo[i].len;
 
-            /* Stale entry (behind rcv.nxt) — remove */
-            if(SEQ_LE(seg_end, s->data.rcv.nxt)) {
-                s->data.ooo[i] = s->data.ooo[--s->data.ooo_count];
-                changed = 1;
-                break;
+        if(SEQ_LE(s->data.ooo[i].seq, s->data.rcv.nxt)) {
+            if(SEQ_GT(seg_end, s->data.rcv.nxt)) {
+                total += seg_end - s->data.rcv.nxt;
+                s->data.rcv.nxt = seg_end;
             }
 
-            /* Contiguous — consume */
-            if(s->data.ooo[i].seq == s->data.rcv.nxt) {
-                total += s->data.ooo[i].len;
-                s->data.rcv.nxt += s->data.ooo[i].len;
-                s->data.ooo[i] = s->data.ooo[--s->data.ooo_count];
-                changed = 1;
-                break;
-            }
+            s->data.ooo[i] = s->data.ooo[--s->data.ooo_count];
+            i = -1;     /* rcv.nxt moved: look again from the start */
         }
-    } while(changed);
+    }
 
     return total;
 }
@@ -2697,7 +2701,7 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
                        struct tcp_sock *s, uint16_t flags, size_t size) {
     uint32_t seq, ack, up;
     size_t sz;
-    int bad_pkt = 0, tmp, acksyn = 0;
+    int bad_pkt = 0, tmp, acksyn = 0, trimmed = 0;
     const uint8_t *buf = (const uint8_t *)tcp;
     uint8_t *rb;
 
@@ -2733,11 +2737,12 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
                 bad_pkt = 1;
         }
         else {
-            /* Accept data segments anywhere in [rcv.nxt, rcv.nxt+wnd).
-               In-order segments (seq == rcv.nxt) go straight to the app.
-               Out-of-order segments are buffered for reassembly. */
-            if(!(SEQ_GE(seq, s->data.rcv.nxt) &&
-                    SEQ_LT(seq, s->data.rcv.nxt + s->data.rcv.wnd)))
+            /* Accept a data segment if any of it lies in
+               [rcv.nxt, rcv.nxt+wnd) (RFC 9293 3.10.7.4); what lies outside
+               is trimmed off below. In-order data goes straight to the app,
+               out-of-order data is buffered for reassembly. */
+            if(!(SEQ_LT(seq, s->data.rcv.nxt + s->data.rcv.wnd) &&
+                    SEQ_GT(seq + (uint32_t)sz, s->data.rcv.nxt)))
                 bad_pkt = 1;
         }
     }
@@ -2888,11 +2893,20 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
 
     if(s->state == TCP_STATE_ESTABLISHED || s->state == TCP_STATE_FIN_WAIT_1 ||
             s->state == TCP_STATE_FIN_WAIT_2) {
-        /* Next, check the data size versus our window. If its more than the
-           window, truncate the data and copy out what we can. */
-        if(sz > s->data.rcv.wnd) {
-            sz = s->data.rcv.wnd;
-            bad_pkt = 1;
+        /* Trim off what we already have (before rcv.nxt) and what is past
+           the window's right edge (and the FIN with it). */
+        if(sz && SEQ_LT(seq, s->data.rcv.nxt)) {
+            uint32_t had = s->data.rcv.nxt - seq;
+
+            buf += had;
+            sz -= had;
+            seq = s->data.rcv.nxt;
+            trimmed = 1;
+        }
+
+        if(sz > s->data.rcv.wnd - (uint32_t)(seq - s->data.rcv.nxt)) {
+            sz = s->data.rcv.wnd - (uint32_t)(seq - s->data.rcv.nxt);
+            bad_pkt = trimmed = 1;
         }
 
         /* Copy the data out */
@@ -2921,9 +2935,10 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
                     extra = tcp_ooo_consume(s);
                     if(extra) {
                         /* Data already in buffer from when OOO arrived.
-                           Advance tail and cur_sz. rcv.wnd was already
-                           decremented when the OOO segment was buffered,
-                           and rcv.nxt was advanced by tcp_ooo_consume. */
+                           Advance tail and cur_sz, and charge the window
+                           for it now. rcv.nxt was advanced by
+                           tcp_ooo_consume. */
+                        s->data.rcv.wnd -= extra;
                         s->data.rcvbuf_cur_sz += extra;
                         s->data.rcvbuf_tail =
                             (s->data.rcvbuf_tail + extra) % s->rcvbuf_sz;
@@ -2941,26 +2956,19 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
                    after consuming OOO segments (big jump in rcv.nxt
                    tells the sender to stop retransmitting). */
                 s->data.ack_pending++;
-                if(s->data.ack_pending >= 8 || extra > 0) {
+                if(s->data.ack_pending >= 8 || extra > 0 || trimmed) {
                     tcp_send_ack(s);
                     s->data.ack_pending = 0;
                 }
             }
             else if(SEQ_GT(seq, s->data.rcv.nxt)) {
                 /* --- Out-of-order segment: buffer for reassembly --- */
-                if(tcp_ooo_add(s, seq, sz, buf) == 0) {
-                    /* Only shrink window if data was actually buffered.
-                       If table was full, data was dropped — don't account
-                       for phantom bytes or the app gets garbage later. */
-                    s->data.rcv.wnd -= sz;
-                }
+                tcp_ooo_add(s, seq, sz, buf);
 
                 /* Send dup ACK (with current rcv.nxt) so the sender
                    can do fast retransmit after 3 dup ACKs. */
                 tcp_send_ack(s);
             }
-            /* else: seq < rcv.nxt — duplicate/retransmit, ignore data.
-               The ACK sent for bad_pkt (if any) covers this. */
         }
     }
     else if(sz) {
@@ -2970,7 +2978,10 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
     }
 
     /* Finally, check the FIN bit. We don't try to ack it if the packet had too
-       much data. */
+       much data, or if it is out of order (it counts only at rcv.nxt). */
+    if(seq + (uint32_t)sz != s->data.rcv.nxt)
+        bad_pkt = 1;
+
     if(!bad_pkt && (flags & TCP_FLAG_FIN)) {
         /* ACK the FIN */
         ++s->data.rcv.nxt;
