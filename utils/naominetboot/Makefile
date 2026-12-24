@@ -7,7 +7,7 @@
 all: naominetboot
 
 naominetboot: naominetboot.c
-	$(CC) -o naominetboot naominetboot.c
+	$(CC) -o naominetboot naominetboot.c $(LIBS)
 
 clean:
-	-rm -f naominetboot
+	-rm -f naominetboot naominetboot.exe
