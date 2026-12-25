@@ -1,7 +1,7 @@
 /* KallistiOS ##version##
 
    naomibintool.c
-   Copyright (C) 2020 Lawrence Sebald
+   Copyright (C) 2020, 2025, 2026 Lawrence Sebald
 
 */
 
@@ -17,10 +17,16 @@
 #include <string.h>
 #include <stdint.h>
 
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/signal.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#else
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define inet_pton InetPton
+#endif
 
 #define NETDIMM_PORT 10703
 
@@ -50,32 +56,74 @@ uint32_t crc32le(uint32_t crc, const uint8_t *data, int size) {
     return ~rv;
 }
 
+struct netdimm_cmd {
+    uint16_t payload_len; /* Little-endian */
+    uint8_t flags;
+    uint8_t cmd;
+    uint8_t data[];
+};
+
+/* List of packet types from triforcetools. Most of these are not used here, but
+   are included for completeness with what's in triforcetools. */
+#define CMD_DIMM_WRITE      0x04
+#define CMD_DIMM_READ       0x05
+#define CMD_HOST_SET_MODE   0x07
+#define CMD_DIMM_SET_MODE   0x08
+#define CMD_HOST_RESTART    0x0A
+#define CMD_HOST_PEEK4      0x0F
+#define CMD_HOST_PEEK16     0x10
+#define CMD_HOST_POKE4      0x11
+#define CMD_SET_TIME_LIMIT  0x17
+#define CMD_DIMM_GET_INFO   0x18
+#define CMD_DIMM_SET_INFO   0x19
+#define CMD_FIRM_GET_INFO   0x1E
+#define CMD_MEDIA_SET_FMT   0x21
+#define CMD_MEDIA_SET_INFO  0x25
+#define CMD_SET_KEY         0x7F
+#define CMD_CTRL_READ       0xF2
+
+static uint8_t cmdbuf[22];
+static struct netdimm_cmd *cmd = (struct netdimm_cmd *)cmdbuf;
+static uint8_t databuf[0x8000];
+
+#if defined(WORDS_BIGENDIAN) || defined(__BIG_ENDIAN__)
+#define LE16(x) (((x >> 8) & 0xFF) | ((x & 0xFF) << 8))
+#else
+#define LE16(x) x
+#endif
+
 ssize_t send_restart_cmd(int s) {
-    uint8_t cmd[4] = { 0x00, 0x00, 0x00, 0x0A };
-    return send(s, cmd, 4, 0);
+    cmd->payload_len = 0;
+    cmd->flags = 0;
+    cmd->cmd = CMD_HOST_RESTART;
+
+    return send(s, cmdbuf, 4, 0);
 }
 
 ssize_t send_prog_info(int s, uint32_t crc, uint32_t len) {
-    uint8_t cmd[16] = { 0x0C, 0x00, 0x00, 0x19 };
+    cmd->payload_len = LE16(12);
+    cmd->flags = 0;
+    cmd->cmd = CMD_DIMM_SET_INFO;
+    cmd->data[0] = (uint8_t)(crc & 0xFF);
+    cmd->data[1] = (uint8_t)((crc >> 8) & 0xFF);
+    cmd->data[2] = (uint8_t)((crc >> 16) & 0xFF);
+    cmd->data[3] = (uint8_t)((crc >> 24) & 0xFF);
+    cmd->data[4] = (uint8_t)(len & 0xFF);
+    cmd->data[5] = (uint8_t)((len >> 8) & 0xFF);
+    cmd->data[6] = (uint8_t)((len >> 16) & 0xFF);
+    cmd->data[7] = (uint8_t)((len >> 24) & 0xFF);
+    cmd->data[8] = cmd->data[9] = cmd->data[10] = cmd->data[11] = 0;
 
-    cmd[4] = (uint8_t)(crc & 0xFF);
-    cmd[5] = (uint8_t)((crc >> 8) & 0xFF);
-    cmd[6] = (uint8_t)((crc >> 16) & 0xFF);
-    cmd[7] = (uint8_t)((crc >> 24) & 0xFF);
-    cmd[8] = (uint8_t)(len & 0xFF);
-    cmd[9] = (uint8_t)((len >> 8) & 0xFF);
-    cmd[10] = (uint8_t)((len >> 16) & 0xFF);
-    cmd[11] = (uint8_t)((len >> 24) & 0xFF);
-    cmd[12] = cmd[13] = cmd[14] = cmd[15] = 0;
-
-    return send(s, cmd, 16, 0);
+    return send(s, cmdbuf, 16, 0);
 }
 
 ssize_t set_key(int s, const uint8_t key[8]) {
-    uint8_t cmd[12] = { 0x08, 0x00, 0x00, 0x7F };
+    cmd->payload_len = LE16(8);
+    cmd->flags = 0;
+    cmd->cmd = CMD_SET_KEY;
+    memcpy(cmd->data, key, 8);
 
-    memcpy(&cmd[4], key, 8);
-    return send(s, cmd, 12, 0);
+    return send(s, cmdbuf, 12, 0);
 }
 
 ssize_t set_null_key(int s) {
@@ -84,21 +132,20 @@ ssize_t set_null_key(int s) {
 }
 
 ssize_t upload_data(int s, uint32_t addr, uint32_t len, const uint8_t data[]) {
-    uint8_t cmd[14];
+    cmd->payload_len = LE16(10);
+    cmd->flags = 0x80;
+    cmd->cmd = CMD_DIMM_WRITE;
 
     len += 0x0A;
-    cmd[0] = (uint8_t)(len & 0xFF);
-    cmd[1] = (uint8_t)((len >> 8) & 0xFF);
-    cmd[2] = 0x80;
-    cmd[3] = 0x04;
-    cmd[4] = cmd[5] = cmd[6] = cmd[7] = 0;
-    cmd[8] = (uint8_t)(addr & 0xFF);
-    cmd[9] = (uint8_t)((addr >> 8) & 0xFF);
-    cmd[10] = (uint8_t)((addr >> 16) & 0xFF);
-    cmd[11] = (uint8_t)((addr >> 24) & 0xFF);
-    cmd[12] = cmd[13] = 0;
 
-    if(send(s, cmd, 14, 0) < 14) {
+    cmd->data[0] = cmd->data[1] = cmd->data[2] = cmd->data[3] = 0;
+    cmd->data[4] = (uint8_t)(addr & 0xFF);
+    cmd->data[5] = (uint8_t)((addr >> 8) & 0xFF);
+    cmd->data[6] = (uint8_t)((addr >> 16) & 0xFF);
+    cmd->data[7] = (uint8_t)((addr >> 24) & 0xFF);
+    cmd->data[8] = cmd->data[9] = 0;
+
+    if(send(s, cmdbuf, 14, 0) < 14) {
         perror("Upload Failed");
     }
 
@@ -106,67 +153,71 @@ ssize_t upload_data(int s, uint32_t addr, uint32_t len, const uint8_t data[]) {
 }
 
 ssize_t finalize_upload(int s, uint32_t addr) {
-    uint8_t cmd[22];
+    cmd->payload_len = LE16(18);
+    cmd->flags = 0x81;
+    cmd->cmd = CMD_DIMM_WRITE;
 
-    cmd[0] = 0x12;
-    cmd[1] = 0;
-    cmd[2] = 0x81;
-    cmd[3] = 0x04;
-    cmd[4] = cmd[5] = cmd[6] = cmd[7] = 0;
-    cmd[8] = (uint8_t)(addr & 0xFF);
-    cmd[9] = (uint8_t)((addr >> 8) & 0xFF);
-    cmd[10] = (uint8_t)((addr >> 16) & 0xFF);
-    cmd[11] = (uint8_t)((addr >> 24) & 0xFF);
-    cmd[12] = cmd[13] = 0;
-    cmd[14] = '1';
-    cmd[15] = '2';
-    cmd[16] = '3';
-    cmd[17] = '4';
-    cmd[18] = '5';
-    cmd[19] = '6';
-    cmd[20] = '7';
-    cmd[21] = '8';
+    cmd->data[0] = 0x12;
+    cmd->data[1] = 0;
+    cmd->data[2] = 0x81;
+    cmd->data[3] = 0x04;
+    cmd->data[0] = cmd->data[1] = cmd->data[2] = cmd->data[3] = 0;
+    cmd->data[4] = (uint8_t)(addr & 0xFF);
+    cmd->data[5] = (uint8_t)((addr >> 8) & 0xFF);
+    cmd->data[6] = (uint8_t)((addr >> 16) & 0xFF);
+    cmd->data[7] = (uint8_t)((addr >> 24) & 0xFF);
+    cmd->data[8] = cmd->data[9] = 0;
+    /* ???? */
+    cmd->data[10] = '1';
+    cmd->data[11] = '2';
+    cmd->data[12] = '3';
+    cmd->data[13] = '4';
+    cmd->data[14] = '5';
+    cmd->data[15] = '6';
+    cmd->data[16] = '7';
+    cmd->data[17] = '8';
 
-    return send(s, cmd, 22, 0);
+    return send(s, cmdbuf, 22, 0);
 }
 
 ssize_t set_time_limit(int s, uint32_t limit) {
-    uint8_t cmd[8] = { 0x04, 0x00, 0x00, 0x17 };
+    cmd->payload_len = LE16(4);
+    cmd->flags = 0;
+    cmd->cmd = CMD_SET_KEY;
+    cmd->data[0] = (uint8_t)(limit & 0xFF);
+    cmd->data[1] = (uint8_t)((limit >> 8) & 0xFF);
+    cmd->data[2] = (uint8_t)((limit >> 16) & 0xFF);
+    cmd->data[3] = (uint8_t)((limit >> 24) & 0xFF);
 
-    cmd[4] = (uint8_t)(limit & 0xFF);
-    cmd[5] = (uint8_t)((limit >> 8) & 0xFF);
-    cmd[6] = (uint8_t)((limit >> 16) & 0xFF);
-    cmd[7] = (uint8_t)((limit >> 24) & 0xFF);
-
-    return send(s, cmd, 8, 0);
+    return send(s, cmdbuf, 8, 0);
 }
 
 ssize_t set_host_mode(int s, uint8_t v_and, uint8_t v_or) {
-    uint8_t cmd[8] = { 0x04, 0x00, 0x00, 0x07 };
+    cmd->payload_len = LE16(4);
+    cmd->flags = 0;
+    cmd->cmd = CMD_HOST_SET_MODE;
+    cmd->data[0] = (uint8_t)(v_or);
+    cmd->data[1] = (uint8_t)(v_and);
+    cmd->data[2] = cmd->data[3] = 0;
 
-    cmd[4] = (uint8_t)(v_or);
-    cmd[5] = (uint8_t)(v_and);
-    cmd[6] = cmd[7] = 0;
-
-    if(send(s, cmd, 8, 0) != 8) {
+    if(send(s, cmdbuf, 8, 0) != 8) {
         perror("set host mode");
         return -1;
     }
 
-    if(recv(s, cmd, 8, 0) != 8) {
+    if(recv(s, cmdbuf, 8, 0) != 8) {
         perror("set host mode");
         return -1;
     }
 
 #ifdef DEBUG
     printf("Set Host Mode: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-           cmd[0], cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6], cmd[7]);
+           cmdbuf[0], cmdbuf[1], cmdbuf[2], cmdbuf[3], cmdbuf[4], cmdbuf[5],
+           cmdbuf[6], cmdbuf[7]);
 #endif
 
     return 8;
 }
-
-static uint8_t buf[0x8000];
 
 int connect_and_send(struct sockaddr_in *a, const char *fn, int ka) {
     FILE *fp;
@@ -178,11 +229,23 @@ int connect_and_send(struct sockaddr_in *a, const char *fn, int ka) {
         return -1;
     }
 
+#ifndef _WIN32
     if((s = socket(PF_INET, SOCK_STREAM, IPPROTO_TCP)) < 0) {
         perror("Create socket");
         fclose(fp);
         return -2;
     }
+#else
+    WSADATA wsaData;
+
+    WSAStartup(MAKEWORD(2, 2), &wsaData);
+    s = socket(PF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if(s == INVALID_SOCKET) {
+        fprintf(stderr, "Error creating socket: %ld\n", WSAGetLastError());
+        fclose(fp);
+        return -2;
+    }
+#endif
 
     if(connect(s, (struct sockaddr *)a, sizeof(struct sockaddr_in)) < 0) {
         perror("Connect socket");
@@ -207,17 +270,17 @@ int connect_and_send(struct sockaddr_in *a, const char *fn, int ka) {
 
     /* Send file */
     while(!feof(fp)) {
-        size = fread(buf, 1, 0x8000, fp);
+        size = fread(databuf, 1, 0x8000, fp);
         if(size != 0) {
             printf("%08x\n", addr);
-            if(upload_data(s, addr, size, buf) < 0) {
+            if(upload_data(s, addr, size, databuf) < 0) {
                 fprintf(stderr, "Error uploading data\n");
                 close(s);
                 fclose(fp);
                 return -6;
             }
 
-            crc = crc32le(crc, buf, size);
+            crc = crc32le(crc, databuf, size);
 
             addr += size;
         }
@@ -280,6 +343,7 @@ int main(int argc, char *argv[]) {
     char *progfn = NULL;
     int keepalive = 0;
 
+#ifndef _WIN32
     struct sigaction sa;
 
     memset(&sa, 0, sizeof(struct sigaction));
@@ -292,6 +356,7 @@ int main(int argc, char *argv[]) {
         perror("sigaction");
         exit(EXIT_FAILURE);
     }
+#endif
 
     memset(&naomi_addr, 0, sizeof(struct sockaddr_in));
 
@@ -311,8 +376,6 @@ int main(int argc, char *argv[]) {
 
                 naomi_addr.sin_family = AF_INET;
                 naomi_addr.sin_port = htons(NETDIMM_PORT);
-
-                inet_ntop(AF_INET, &naomi_addr.sin_addr, buf, INET6_ADDRSTRLEN);
                 break;
 
             case 'x':
