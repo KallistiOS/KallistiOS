@@ -37,6 +37,7 @@
 #define JVS_CMD_FUNC_CHECK  0x14
 
 #define MIE_JVS_SW_BYTES_DEFAULT 2
+#define MIE_JVS_TYPE2_OUTPUTS    22
 
 /* Fixed offsets within the IOR JVS response buffer (see mie_ior_resp_ready). */
 #define MIE_IOR_RESP_STATUS_OFF        18
@@ -126,6 +127,10 @@ uint8_t mie_jvs_driver_outputs(void) {
         return MIE_JVS_OUTPUT_COUNT;
     }
     return mie_jvs_poll_cfg.driver_outputs;
+}
+
+bool mie_jvs_is_type2(void) {
+    return mie_jvs_driver_outputs() == MIE_JVS_TYPE2_OUTPUTS;
 }
 
 uint8_t mie_jvs_output_wire_bytes(void) {

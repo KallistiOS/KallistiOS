@@ -104,6 +104,8 @@ __BEGIN_DECLS
 #define MIE_JVS_SW14_BIT           BIT(5)  /**< \brief Push switch 8. */
 #define MIE_JVS_SW15_BIT           BIT(6)  /**< \brief Push switch 9. */
 #define MIE_JVS_SW16_BIT           BIT(7)  /**< \brief Push switch 10. */
+#define MIE_JVS_DRIVE_SW_MASK      (MIE_JVS_SW13_BIT | MIE_JVS_SW14_BIT | \
+                                    MIE_JVS_SW15_BIT | MIE_JVS_SW16_BIT) /**< \brief Drive-board status on Type 2, SW13 to SW16. */
 #define MIE_JVS_COIN_INSERT_BIT    BIT(0)  /**< \brief Coin slot insert edge for MIE_JVS_IN_COIN*. */
 #define MIE_JVS_PANEL_DIP1_BIT     BIT(0)  /**< \brief Panel DIP switch 1. */
 #define MIE_JVS_PANEL_DIP2_BIT     BIT(1)  /**< \brief Panel DIP switch 2. */
@@ -291,16 +293,19 @@ typedef struct mie_state {
     - p1.down / p2.down -> CONT_DPAD_DOWN
     - p1.left / p2.left -> CONT_DPAD_LEFT
     - p1.right / p2.right -> CONT_DPAD_RIGHT
-    - p1.sw16 / p2.sw16 -> CONT_A
+    - p1.sw9 / p2.sw9 -> CONT_A
     - p1.sw2 / p2.sw2 -> CONT_B
     - p1.sw1 / p2.sw1 -> CONT_X
-    - p1.sw14 / p2.sw14 -> CONT_Y
+    - p1.sw10 / p2.sw10 -> CONT_Y
     - p1.service / p2.service -> CONT_Z
     - panel.psw.test -> CONT_C
     - panel.psw.service -> CONT_D
     - wheel -> joyx (-128 to 127)
     - accel -> rtrig (0 to 255)
     - brake -> ltrig (0 to 255)
+
+    sw13 through sw16 on both players carry the drive-board status byte
+    and stay unmapped.
 
     The default mapper skips wheel and pedals when wheel and accel raw values
     differ by no more than 0x500.
@@ -538,6 +543,17 @@ bool mie_coin_add(uint8_t slot, uint16_t amount, bool block);
     \sa mie_jvs_set_outputs
 */
 uint8_t mie_jvs_driver_outputs(void);
+
+/** \brief   Check whether the connected JVS I/O is Type 2.
+    \retval true            The board reports 22 general purpose outputs.
+    \retval false           The board reports a different output count.
+
+    Type 2 (837-13844) exposes 22 outputs and carries the drive-board
+    switches. A Type 1 board reports fewer outputs.
+
+    \sa mie_jvs_driver_outputs
+*/
+bool mie_jvs_is_type2(void);
 
 /** \brief   Set all JVS general purpose outputs at once.
     \param  outputs         Output bitmask in JVS wire order.
