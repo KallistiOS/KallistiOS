@@ -438,7 +438,7 @@ int cont_has_capabilities(const struct maple_device *cont, uint32_t capabilities
                                              CONT_CAPABILITY_B | \
                                              CONT_CAPABILITY_START | \
                                              CONT_CAPABILITIES_TRIGGERS | \
-                                             CONT_CAPABILITY_ANALOG_X \
+                                             CONT_CAPABILITY_ANALOG_X | \
                                              CONT_CAPABILITIES_SECONDARY_ANALOG)
 
 /** \brief Samba De Amigo maraca controller type */

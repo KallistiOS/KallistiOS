@@ -15,6 +15,7 @@
 #include <png/png.h>
 #else
 #include <png.h>
+#include <kospng.h>
 #endif
 #if __has_include("zlib/zlib.h")
 #include <zlib/zlib.h>
