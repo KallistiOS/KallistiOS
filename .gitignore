@@ -18,3 +18,4 @@ environ.sh
 romdisk.img
 /doc/reference/
 /ports/
+/sysroot/
