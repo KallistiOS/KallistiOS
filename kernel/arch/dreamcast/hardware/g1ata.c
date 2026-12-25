@@ -2,7 +2,7 @@
 
    hardware/g1ata.c
    Copyright (C) 2013, 2014, 2015 Lawrence Sebald
-   Copyright (C) 2015, 2023, 2024, 2025 Ruslan Rostovtsev
+   Copyright (C) 2015, 2023, 2024, 2025, 2026 Ruslan Rostovtsev
 */
 
 #include <errno.h>
@@ -187,14 +187,14 @@ static asic_evt_handler_entry_t old_dma_irq;
 extern semaphore_t _g1_ata_sem;
 
 #define g1_ata_wait_status(n) \
-    do {} while((IN8(G1_ATA_ALTSTATUS) & (n)))
+    do {} while((IN8(G1_ATA_STATUS_REG) & (n)))
 
 #define g1_ata_wait_nbsy() g1_ata_wait_status(G1_ATA_SR_BSY)
 
 #define g1_ata_wait_bsydrq() g1_ata_wait_status(G1_ATA_SR_DRQ | G1_ATA_SR_BSY)
 
 #define g1_ata_wait_drdy() \
-    do {} while(!(IN8(G1_ATA_ALTSTATUS) & G1_ATA_SR_DRDY))
+    do {} while(!(IN8(G1_ATA_STATUS_REG) & G1_ATA_SR_DRDY))
 
 static inline int use_lba28(uint64_t sector, size_t count) {
     return ((sector + count) < 0x0FFFFFFF) && (count <= ATA_MAX_SECTORS_LBA28);
@@ -321,7 +321,7 @@ uint8_t g1_ata_select_device(uint8_t dev) {
             if(g1_dma_in_progress())
                 return 0x0F;
 
-            if(IN8(G1_ATA_ALTSTATUS) & (G1_ATA_SR_DRQ | G1_ATA_SR_BSY))
+            if(IN8(G1_ATA_STATUS_REG) & (G1_ATA_SR_DRQ | G1_ATA_SR_BSY))
                 return 0x0F;
         }
         else {
@@ -344,10 +344,10 @@ uint8_t g1_ata_select_device(uint8_t dev) {
 
 /* This one is an inline function since it needs to return something... */
 static inline int g1_ata_wait_drq(void) {
-    uint8_t val = IN8(G1_ATA_ALTSTATUS);
+    uint8_t val = IN8(G1_ATA_STATUS_REG);
 
     while(!(val & G1_ATA_SR_DRQ) && !(val & (G1_ATA_SR_ERR | G1_ATA_SR_DF))) {
-        val = IN8(G1_ATA_ALTSTATUS);
+        val = IN8(G1_ATA_STATUS_REG);
     }
 
     return (val & (G1_ATA_SR_ERR | G1_ATA_SR_DF)) ? -1 : 0;
@@ -454,7 +454,7 @@ int g1_ata_read_chs(uint16_t c, uint8_t h, uint8_t s, size_t count,
             if(g1_ata_wait_drq()) {
                 dbglog(DBG_KDEBUG, "g1_ata_read_chs: error reading CHS "
                        "%d, %d, %d of device: %02x\n", (int)c, (int)h, (int)s,
-                       IN8(G1_ATA_ALTSTATUS));
+                       IN8(G1_ATA_STATUS_REG));
                 errno = EIO;
                 rv = -1;
                 goto out;
@@ -618,7 +618,7 @@ int g1_ata_read_lba(uint64_t sector, size_t count, void *buf) {
             /* Wait for data */
             if(g1_ata_wait_drq()) {
                 dbglog(DBG_KDEBUG, "g1_ata_read_lba: error reading sector %d "
-                       "of device: %02x\n", (int)sector, IN8(G1_ATA_ALTSTATUS));
+                       "of device: %02x\n", (int)sector, IN8(G1_ATA_STATUS_REG));
                 errno = EIO;
                 rv = -1;
                 goto out;
