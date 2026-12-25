@@ -51,6 +51,10 @@ bool mie_parse_jvs_func_check(const uint8_t *data, int len,
                               mie_jvs_poll_cfg_t *cfg);
 bool mie_ior_jvs_report_ready(const uint8_t *data, int len);
 void mie_build_jvs_output(uint8_t *buf, const uint8_t *data, uint8_t bytes);
+void mie_jvs_output_mask_to_wire(uint32_t mask, uint8_t *wire,
+                                 uint8_t wire_bytes);
+bool mie_jvs_hold_outputs(uint32_t outputs);
+bool mie_jvs_output_held(void);
 
 uint16_t mie_jvs_coin_meter(const mie_jvs_coin_slot_t *slot);
 bool mie_jvs_coin_usable(const mie_jvs_coin_slot_t *slot);
