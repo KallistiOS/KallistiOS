@@ -229,6 +229,13 @@ static uint32_t const txdesc[TX_NB_BUFFERS] = {
 /* Is the link stabilized? */
 static bool link_stable;
 
+/* Messages from the interrupt handler, printed by the RX worker thread: a
+   printf in an interrupt spins for ever on stdio's lock if the interrupted
+   thread holds it. */
+static atomic_uint rx_dropped;      /* frames the RX buffer had no room for */
+static unsigned int rx_dropped_told;
+static atomic_bool link_changed;
+
 /* Receive callback */
 static eth_rx_callback_t eth_rx_callback;
 
@@ -576,7 +583,7 @@ static int rx_enq(int ring_offset, size_t pkt_size) {
     /* Do we have space for it? */
     if(rxin != rxout
        && ptr_diff(rx_pkt[rxout].rxbuff, rxbuff + rxbuff_pos, RXBSZ) < aligned_size) {
-        dbglog(DBG_WARNING, "No space in RX buffer\n");
+        rx_dropped++;
         return -1;
     }
 
@@ -720,7 +727,18 @@ static void bba_rx_process(void) {
 }
 
 static void bba_rx_worker(void *dummy) {
+    unsigned int dropped = rx_dropped;
+
     (void)dummy;
+
+    if(dropped != rx_dropped_told) {
+        dbglog(DBG_WARNING, "bba: no space in RX buffer, %u frames dropped\n",
+               dropped - rx_dropped_told);
+        rx_dropped_told = dropped;
+    }
+
+    if(atomic_exchange(&link_changed, false))
+        dbglog(DBG_INFO, "bba: link %s\n", link_stable ? "stable" : "lost");
 
     while(rxout != rxin)
         bba_rx_process();
@@ -770,14 +788,11 @@ static void bba_link_change(void) {
     // Is our link there?
     if(g2_read_16(NIC(RT_MII_BMSR)) & RT_MII_LINK) {
         // We must have just finished an auto-negotiation.
-        dbglog(DBG_INFO, "bba: link stable\n");
 
         // The link is back.
         link_stable = true;
     }
     else {
-        dbglog(DBG_INFO, "bba: link lost\n");
-
         // Do an auto-negotiation.
         g2_write_16(NIC(RT_MII_BMCR),
                     RT_MII_RESET |
@@ -787,6 +802,12 @@ static void bba_link_change(void) {
         // The link is gone.
         link_stable = false;
     }
+
+    /* Called from the interrupt handler: the RX worker prints the change. */
+    link_changed = true;
+
+    if(rx_worker)
+        thd_worker_wakeup(rx_worker);
 }
 
 /* Ethernet IRQ handler */
