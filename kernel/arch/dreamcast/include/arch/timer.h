@@ -100,6 +100,15 @@ __BEGIN_DECLS
 
 /** \cond Which timer does the thread system use? */
 #define TIMER_ID TMU0
+
+/* Peripheral clock rate (~49.9 Mhz).
+ * The main clock is not exactly 200 MHz, and has been measured at
+ * 199499520 Hz. The peripheral clock is a quarter of that. */
+#define TIMER_PCK       (199499520 / 4)
+
+/* Nanoseconds per second, times 4 as the timer ticks every 4 peripheral clocks.
+ * Divide by TIMER_PCK to get the duration of a tick. */
+#define TIMER_NS_X4     (1000000000ull * 4)
 /** \endcond */
 
 /** \defgroup tmu_direct    Direct-Access
@@ -259,10 +268,13 @@ timer_val_t __dreamcast_get_ticks(void);
 static inline struct timespec arch_timer_gettime(void) {
     timer_val_t time = __dreamcast_get_ticks();
 
-    /* Convert from ticks to nanoseconds: each clock tick is 80ns. */
+    /* Convert from ticks to nanoseconds. Each tick is TIMER_NS_X4 / TIMER_PCK
+       (~80.2) ns; that ratio is computed at compile time, scaled by 2^32 to keep
+       its fractional part, and the result is scaled back down. */
     return (struct timespec){
         .tv_sec = time.secs,
-        .tv_nsec = (long int)(time.ticks * 80),
+        .tv_nsec = (long int)((time.ticks *
+                               ((TIMER_NS_X4 << 32) / TIMER_PCK)) >> 32),
     };
 }
 
