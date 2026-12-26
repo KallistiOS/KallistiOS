@@ -6,6 +6,7 @@ include dc/net/w5500_adapter.h
 # Cache management
 arch_icache_inval_range
 arch_icache_sync_range
+arch_dcache_wback_all
 
 # ASIC
 asic_evt_set_handler

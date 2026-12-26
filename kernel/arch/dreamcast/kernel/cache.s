@@ -16,6 +16,7 @@
     .text
     .globl _arch_icache_inval_range
     .globl _arch_icache_sync_range
+    .globl _arch_dcache_wback_all
     .globl _cache_write_ccr
 
 ! This routine goes through and flushes/invalidates the icache
@@ -144,6 +145,42 @@ _arch_icache_sync_range:
     rts
     nop
 
+! This routine uses the OC address array to have direct access to the
+! dcache entries.  It forces a write-back on all dcache entries where
+! the U bit and V bit are set to 1.  Then updates the entry with
+! U bit cleared.
+!
+! Any other cached memory access during the loop can corrupt memory. So keep
+! interrupts disabled, and load everything in registers beforehand.
+!
+! Don't use 0xf4000008 (associative write) for the array address: with the
+! MMU on, the writes can be ignored and nothing gets written back.
+    .align 2
+_arch_dcache_wback_all:
+    mov.l    dca_addr, r1
+    mov.w    cache_lines, r2
+    mov.l    dc_ubit_mask, r3
+    mov.l    imask, r0
+
+    ! Save old SR and disable interrupts
+    stc      sr, r7
+    or       r7, r0
+    ldc      r0, sr
+
+.dwback_all_loop:
+    mov.l    @r1, r0     ! Get dcache array entry value
+    and      r3, r0      ! Zero out U bit
+    dt       r2
+    mov.l    r0, @r1     ! Update dcache entry
+
+    bf/s     .dwback_all_loop
+    add      #32, r1     ! Move on to next entry
+
+    ! Restore old SR
+    ldc      r7, sr
+    rts
+    nop
+
 _cache_write_ccr:
     mov.l    ccr_addr, r6
     mov.l    @r6, r0
@@ -217,10 +254,20 @@ ifr_addr:
     .long    .iflush_real
 iir_addr:
     .long    .iinval_real
+
+! D-cache (Data cache)
+dca_addr:
+    .long    0xf4000000    ! dcache array address
+dc_ubit_mask:
+    .long    0xfffffffd    ! Mask to zero out U bit
+
+! Shared
 p2_mask:
     .long    0xa0000000
 ormask:
     .long    0x100000f0
+imask:
+    .long    0x000000f0    ! Blocks interrupts, but not exceptions
 align_mask:
     .long    ~31           ! Align address to 32-byte boundary
 ccr_addr:
@@ -229,3 +276,6 @@ block_bit:
     .long    0x10000000
 loc_tags:
     .long    0xf4000000
+cache_lines:
+    .word    512           ! Total number of cache lines in dcache
+    .align   2

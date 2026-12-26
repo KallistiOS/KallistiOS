@@ -50,6 +50,7 @@ __BEGIN_DECLS
 
 void arch_icache_inval_range(uintptr_t start, size_t count);
 void arch_icache_sync_range(uintptr_t start, size_t count);
+void arch_dcache_wback_all(void);
 
 __depr("dcache_wback_sq is deprecated. Use sq_flush() from <dc/sq.h>")
 static __always_inline void dcache_wback_sq(void *src) {
@@ -161,18 +162,10 @@ static inline void arch_dcache_inval_range(uintptr_t start, size_t count) {
         arch_dcache_inval_line((void *)start);
 }
 
-static inline void arch_dcache_wback_all(void) {
-    unsigned int i;
-    volatile uint32_t *dca = (volatile uint32_t *)0xf4000008;
-
-    for (i = 0; i < 512; i++, dca += 8)
-        *dca &= ~BIT(1); /* Zero out U bit */
-}
-
 static inline void arch_dcache_wback_range(uintptr_t start, size_t count) {
     uintptr_t end = start + count;
 
-    if(count >= 65560) {
+    if(count >= 66560) {
         /* Above this magic threshold, it's just faster to flush the whole cache. */
         arch_dcache_wback_all();
     }
