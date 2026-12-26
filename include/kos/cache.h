@@ -156,15 +156,6 @@ static inline void dcache_wback_range(uintptr_t start, size_t count) {
     arch_dcache_wback_range(start, count);
 }
 
-/** \brief  Perform a write-back on the the whole data/operand cache.
-
-    This function flushes all the data/operand cache, forcing a write-
-    back on all of the cache blocks that are marked as dirty.
-*/
-static inline void dcache_wback_all(void) {
-    arch_dcache_wback_all();
-}
-
 /** \brief  Purge the data/operand cache.
 
     This function flushes a range of the data/operand cache, forcing a write-
@@ -175,17 +166,6 @@ static inline void dcache_wback_all(void) {
 */
 static inline void dcache_purge_range(uintptr_t start, size_t count) {
     arch_dcache_purge_range(start, count);
-}
-
-/** \brief  Purge all the data/operand cache.
-
-    This function flushes the entire data/operand cache, ensuring that all
-    cache blocks marked as dirty are written back to memory and all cache
-    entries are invalidated. It does not require an additional buffer and is
-    preferred when memory resources are constrained.
-*/
-static inline void dcache_purge_all(void) {
-    arch_dcache_purge_all();
 }
 
 /** \brief  Prefetch one block to the data/operand cache.
@@ -278,11 +258,6 @@ static inline void icache_flush_range(uintptr_t start, size_t count) {
 __depr("dcache_flush_range() has been renamed to dcache_wback_range()")
 static inline void dcache_flush_range(uintptr_t start, size_t count) {
     dcache_wback_range(start, count);
-}
-
-__depr("dcache_flush_all() has been renamed to dcache_wback_all()")
-static inline void dcache_flush_all(void) {
-    dcache_wback_all();
 }
 
 __depr("dcache_pref_block() has been renamed to dcache_pref_line()")
