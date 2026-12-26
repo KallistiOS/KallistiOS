@@ -16,7 +16,7 @@
     embedded font.
  */
 
-#include <stdio.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>

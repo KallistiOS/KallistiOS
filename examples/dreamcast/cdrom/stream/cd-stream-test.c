@@ -12,7 +12,6 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <errno.h>
 
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
