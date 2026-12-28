@@ -5,15 +5,14 @@
    Copyright (C) 2000 Megan Potter
    Copyright (C) 2014 Lawrence Sebald
    Copyright (C) 2014 Donald Haase
-   Copyright (C) 2023, 2024, 2025 Ruslan Rostovtsev
+   Copyright (C) 2023, 2024, 2025, 2026 Ruslan Rostovtsev
    Copyright (C) 2024 Andy Barajas
 
  */
 #include <assert.h>
 
-#include <dc/asic.h>
 #include <dc/cdrom.h>
-#include <dc/g1ata.h>
+#include <dc/g1bus.h>
 #include <dc/memory.h>
 #include <dc/syscalls.h>
 #include <dc/vblank.h>
@@ -52,9 +51,6 @@ struct cmd_transfer_data {
     size_t size;
 };
 
-/* The G1 ATA access semaphore */
-semaphore_t _g1_ata_sem = SEM_INITIALIZER(1);
-
 /* Command handling */
 static gdc_cmd_hnd_t cmd_hnd = 0;
 static cd_cmd_chk_t cmd_response = CD_CMD_NOT_FOUND;
@@ -65,7 +61,7 @@ static bool dma_in_progress = false;
 static bool dma_blocking = false;
 static bool dma_auto_unlock = false;
 static semaphore_t dma_done = SEM_INITIALIZER(0);
-static asic_evt_handler_entry_t old_dma_irq = {NULL, NULL};
+static int dma_irq_hnd = -1;
 static vblhnd_t *vblank_hnd;
 
 /* Streaming */
@@ -77,6 +73,35 @@ static void *stream_cb_param = NULL;
 /* Initialization */
 static bool inited = false;
 static int cur_sector_size = 2048;
+
+/* Native GD-ROM timings programmed by the retail BIOS. */
+#define CDROM_G1_ACCESS_PIO_MODE3   0x00000222
+#define CDROM_G1_ACCESS_WDMA_MODE2  0x00002001
+
+static int cdrom_lock(void) {
+    if(g1bus_lock()) {
+        return -1;
+    }
+    g1bus_timing_pio(CDROM_G1_ACCESS_PIO_MODE3, CDROM_G1_ACCESS_PIO_MODE3);
+    g1bus_timing_dma(CDROM_G1_ACCESS_WDMA_MODE2, CDROM_G1_ACCESS_WDMA_MODE2);
+    return 0;
+}
+
+static int cdrom_unlock(void) {
+    return g1bus_unlock();
+}
+
+static inline void __cdrom_lock_cleanup(bool *held) {
+    if(*held)
+        cdrom_unlock();
+}
+
+#define ___cdrom_lock_scoped(l) \
+    bool __cdrom_held_##l __attribute__((cleanup(__cdrom_lock_cleanup))) = \
+        (cdrom_lock() == 0)
+
+#define __cdrom_lock_scoped(l) ___cdrom_lock_scoped(l)
+#define cdrom_lock_scoped() __cdrom_lock_scoped(__LINE__)
 
 /* Shortcut to cdrom_reinit_ex. Typically this is the only thing changed. */
 int cdrom_set_sector_size(int size) {
@@ -174,7 +199,7 @@ int cdrom_exec_cmd(cd_cmd_code_t cmd, void *param) {
 
 int cdrom_exec_cmd_timed(cd_cmd_code_t cmd, void *param, uint32_t timeout) {
 
-    sem_wait_scoped(&_g1_ata_sem);
+    cdrom_lock_scoped();
     cmd_hnd = cdrom_req_cmd(cmd, param);
 
     if(cmd_hnd <= 0) {
@@ -220,10 +245,10 @@ int cdrom_abort_cmd(uint32_t timeout, bool abort_dma) {
         dma_in_progress = false;
         dma_blocking = false;
         dma_auto_unlock = false;
-        /* G1 ATA mutex already locked */
+        /* G1 bus already locked */
     }
     else {
-        sem_wait(&_g1_ata_sem);
+        cdrom_lock();
     }
 
     irq_restore(old);
@@ -243,7 +268,7 @@ int cdrom_abort_cmd(uint32_t timeout, bool abort_dma) {
         cdrom_stream_set_callback(0, NULL);
     }
 
-    sem_signal(&_g1_ata_sem);
+    cdrom_unlock();
     return rv;
 }
 
@@ -255,13 +280,13 @@ int cdrom_get_status(int *status, int *disc_type) {
     /* We might be called in an interrupt to check for ISO cache
        flushing, so make sure we're not interrupting something
        already in progress. */
-    if(sem_wait_irqsafe(&_g1_ata_sem))
+    if(cdrom_lock())
         /* DH: Figure out a better return to signal error */
         return -1;
 
     rv = syscall_gdrom_check_drive(&stat);
 
-    sem_signal(&_g1_ata_sem);
+    cdrom_unlock();
 
     if(rv >= 0) {
         rv = ERR_OK;
@@ -288,7 +313,7 @@ int cdrom_change_datatype(cd_read_sec_part_t sector_part, int track_type, int se
     cd_check_drive_status_t status;
     cd_sec_mode_params_t params;
 
-    sem_wait_scoped(&_g1_ata_sem);
+    cdrom_lock_scoped();
 
     /* Check if we are using default params */
     if(sector_size == 2352) {
@@ -355,7 +380,7 @@ int cdrom_read_toc(cd_toc_t *toc_buffer, bool high_density) {
 
 static int cdrom_read_sectors_dma_irq(cd_read_params_t *params) {
 
-    sem_wait_scoped(&_g1_ata_sem);
+    cdrom_lock_scoped();
     cmd_hnd = cdrom_req_cmd(CD_CMD_DMAREAD, params);
 
     if(cmd_hnd <= 0) {
@@ -481,18 +506,18 @@ int cdrom_stream_stop(bool abort_dma) {
     if(abort_dma && dma_in_progress) {
         return cdrom_abort_cmd(1000, true);
     }
-    sem_wait(&_g1_ata_sem);
+    cdrom_lock();
 
     cdrom_poll(&cmd_hnd, 0, cdrom_check_abort_streaming);
 
     if(cmd_response == CD_CMD_STREAMING) {
-        sem_signal(&_g1_ata_sem);
+        cdrom_unlock();
         return cdrom_abort_cmd(1000, false);
     }
 
     cmd_hnd = 0;
     stream_enabled = false;
-    sem_signal(&_g1_ata_sem);
+    cdrom_unlock();
 
     if(stream_cb) {
         cdrom_stream_set_callback(0, NULL);
@@ -542,7 +567,7 @@ int cdrom_stream_request(void *buffer, size_t size, bool block) {
     }
 
     params.size = size;
-    sem_wait(&_g1_ata_sem);
+    cdrom_lock();
 
     if(stream_dma) {
         dma_in_progress = true;
@@ -555,7 +580,7 @@ int cdrom_stream_request(void *buffer, size_t size, bool block) {
             dma_in_progress = false;
             dma_blocking = false;
             dma_auto_unlock = false;
-            sem_signal(&_g1_ata_sem);
+            cdrom_unlock();
             return ERR_SYS;
         }
         if(!block) {
@@ -566,7 +591,7 @@ int cdrom_stream_request(void *buffer, size_t size, bool block) {
     else {
         rs = syscall_gdrom_pio_transfer(cmd_hnd, &params);
         if(rs < 0) {
-            sem_signal(&_g1_ata_sem);
+            cdrom_unlock();
             return ERR_SYS;
         }
     }
@@ -583,7 +608,7 @@ int cdrom_stream_request(void *buffer, size_t size, bool block) {
             stream_cb(stream_cb_param);
     }
 
-    sem_signal(&_g1_ata_sem);
+    cdrom_unlock();
     return ERR_OK;
 }
 
@@ -706,7 +731,7 @@ static void cdrom_vblank(uint32_t evt, void *data) {
                 thd_schedule(true);
             }
             else if(dma_auto_unlock) {
-                sem_signal(&_g1_ata_sem);
+                cdrom_unlock();
                 dma_auto_unlock = false;
             }
         }
@@ -714,6 +739,7 @@ static void cdrom_vblank(uint32_t evt, void *data) {
 }
 
 static void g1_dma_irq_hnd(uint32_t code, void *data) {
+    (void)code;
     (void)data;
 
     if(dma_in_progress) {
@@ -728,95 +754,32 @@ static void g1_dma_irq_hnd(uint32_t code, void *data) {
             thd_schedule(true);
         }
         else if(dma_auto_unlock) {
-            sem_signal(&_g1_ata_sem);
+            cdrom_unlock();
             dma_auto_unlock = false;
         }
         if(stream_enabled) {
             syscall_gdrom_dma_callback((uintptr_t)stream_cb, stream_cb_param);
         }
     }
-    else if(old_dma_irq.hdl) {
-        old_dma_irq.hdl(code, old_dma_irq.data);
-    }
-}
-
-/*
-    Unlocks G1 ATA DMA access to all memory on the root bus, not just system memory.
-    Patches syscall region where the DMA protection register is set,
-    ensuring it allows broader memory access, and updates the register accordingly.
- */
-static void unlock_dma_memory(void) {
-    uint32_t i, patched = 0;
-    size_t flush_size;
-    volatile uint32_t *prot_reg = (uint32_t *)(G1_ATA_DMA_PROTECTION | MEM_AREA_P2_BASE);
-    uintptr_t patch_addr[2] = {0x0c001c20, 0x0c0023fc};
-
-    for(i = 0; i < sizeof(patch_addr) / sizeof(uintptr_t); ++i) {
-        if(*(uint32_t *)(patch_addr[i] | MEM_AREA_P2_BASE) == (uint32_t)G1_ATA_DMA_UNLOCK_SYSMEM) {
-            *(uint32_t *)(patch_addr[i] | MEM_AREA_P2_BASE) = G1_ATA_DMA_UNLOCK_ALLMEM;
-            ++patched;
-        }
-    }
-    if(patched) {
-        flush_size = (patch_addr[1] - patch_addr[0]) + CACHE_L1_ICACHE_LINESIZE;
-        flush_size &= ~(CACHE_L1_ICACHE_LINESIZE - 1);
-        icache_sync_range(patch_addr[0] | MEM_AREA_P1_BASE, flush_size);
-    }
-    *prot_reg = G1_ATA_DMA_UNLOCK_ALLMEM;
 }
 
 /* Initialize: assume no threading issues */
 void cdrom_init(void) {
-    uint32_t p;
-    volatile uint32_t *react = (uint32_t *)(G1_ATA_BUS_PROTECTION | MEM_AREA_P2_BASE);
-    volatile uint32_t *state = (uint32_t *)(G1_ATA_BUS_PROTECTION_STATUS | MEM_AREA_P2_BASE);
-    volatile uint32_t *bios = (uint32_t *)MEM_AREA_P2_BASE;
-
     if(inited) {
         return;
     }
 
-    sem_wait(&_g1_ata_sem);
+    if(g1bus_init())
+        return;
 
-    /*
-        First, check the protection status to determine if it's necessary 
-        to pass check the entire BIOS again.
-    */
-    if (*state != G1_ATA_BUS_PROTECTION_STATUS_PASSED) {
-        /* Reactivate drive: send the BIOS size and then read each
-        word across the bus so the controller can verify it.
-        If first bytes are 0xe6ff instead of usual 0xe3ff, then
-        hardware is fitted with custom BIOS using magic bootstrap
-        which can and must pass controller verification with only
-        the first 1024 bytes */
-        if((*(uint16_t *)MEM_AREA_P2_BASE) == 0xe6ff) {
-            *react = 0x3ff;
-            for(p = 0; p < 0x400 / sizeof(bios[0]); p++) {
-                (void)bios[p];
-            }
-        } else {
-            *react = 0x1fffff;
-            for(p = 0; p < 0x200000 / sizeof(bios[0]); p++) {
-                (void)bios[p];
-            }
-        }
-    }
-
+    cdrom_lock();
     syscall_gdrom_init();
+    cdrom_unlock();
 
-    unlock_dma_memory();
-    sem_signal(&_g1_ata_sem);
+    dma_irq_hnd = g1bus_dma_handler_add(g1_dma_irq_hnd, NULL);
 
-    /* Hook all the DMA related events. */
-    old_dma_irq = asic_evt_set_handler(ASIC_EVT_GD_DMA, g1_dma_irq_hnd, NULL);
-    asic_evt_set_handler(ASIC_EVT_GD_DMA_OVERRUN, g1_dma_irq_hnd, NULL);
-    asic_evt_set_handler(ASIC_EVT_GD_DMA_ILLADDR, g1_dma_irq_hnd, NULL);
-
-    if(old_dma_irq.hdl == NULL) {
-        asic_evt_enable(ASIC_EVT_GD_DMA, ASIC_IRQB);
-        asic_evt_enable(ASIC_EVT_GD_DMA_OVERRUN, ASIC_IRQB);
-        asic_evt_enable(ASIC_EVT_GD_DMA_ILLADDR, ASIC_IRQB);
-    }
+    if(dma_irq_hnd < 0)
+        return;
 
     vblank_hnd = vblank_handler_add(cdrom_vblank, NULL);
     inited = true;
@@ -832,25 +795,10 @@ void cdrom_shutdown(void) {
 
     vblank_handler_remove(vblank_hnd);
 
-    /* Unhook the events and disable the IRQs. */
-    if(old_dma_irq.hdl) {
-        /* G1-ATA driver uses the same handler for 3 events. */
-        asic_evt_set_handler(ASIC_EVT_GD_DMA,
-            old_dma_irq.hdl, old_dma_irq.data);
-        asic_evt_set_handler(ASIC_EVT_GD_DMA_OVERRUN,
-            old_dma_irq.hdl, old_dma_irq.data);
-        asic_evt_set_handler(ASIC_EVT_GD_DMA_ILLADDR,
-            old_dma_irq.hdl, old_dma_irq.data);
+    if(dma_irq_hnd >= 0) {
+        g1bus_dma_handler_remove(dma_irq_hnd);
+        dma_irq_hnd = -1;
+    }
 
-        old_dma_irq.hdl = NULL;
-    }
-    else {
-        asic_evt_disable(ASIC_EVT_GD_DMA, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA);
-        asic_evt_disable(ASIC_EVT_GD_DMA_OVERRUN, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA_OVERRUN);
-        asic_evt_disable(ASIC_EVT_GD_DMA_ILLADDR, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA_ILLADDR);
-    }
     inited = false;
 }
