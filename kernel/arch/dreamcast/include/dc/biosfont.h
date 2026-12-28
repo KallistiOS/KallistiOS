@@ -317,6 +317,8 @@ void bfont_set_encoding(bfont_code_t enc);
     character in the font, if its available. Generally, you will not have to
     use this function, use one of the bfont_draw_* functions instead.
 
+    The returned pointer is a copy of the glyph. The next lookup overwrites it.
+
     \param  ch              The character to look up
     \return                 A pointer to the raw character data
 */
@@ -329,6 +331,8 @@ uint8_t *bfont_find_char(uint32_t ch);
     use this function, use one of the bfont_draw_* functions instead.
 
     This function deals with full-width kana and kanji.
+
+    The returned pointer is a copy of the glyph. The next lookup overwrites it.
 
     \param  ch              The character to look up
     \return                 A pointer to the raw character data
@@ -343,6 +347,8 @@ uint8_t *bfont_find_char_jp(uint32_t ch);
 
     This function deals with half-width kana only.
 
+    The returned pointer is a copy of the glyph. The next lookup overwrites it.
+
     \param  ch              The character to look up
     \return                 A pointer to the raw character data
 */
@@ -354,6 +360,8 @@ uint8_t *bfont_find_char_jp_half(uint32_t ch);
     icon in the bios, if its available. The icon data is flipped both vertically
     and horizontally. Each vmu icon has dimensions 32x32 pixels and is 128 bytes
     long.
+
+    The returned pointer is a copy of the icon. The next lookup overwrites it.
 
     \param  icon            The VMU icon index to look up.
     \return                 A pointer to the raw icon data or NULL if icon value

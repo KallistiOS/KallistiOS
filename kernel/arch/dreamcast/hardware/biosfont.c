@@ -7,18 +7,19 @@
    Copyright (C) 2017, 2024 Donald Haase
    Copyright (C) 2024 Andy Barajas
    Copyright (C) 2024 Falco Girgis
+   Copyright (C) 2026 Ruslan Rostovtsev
 */
 
 #include <assert.h>
-#include <string.h>
 #include <stdio.h>
+#include <stdalign.h>
 
 #include <dc/video.h>
 #include <dc/biosfont.h>
+#include <dc/g1bus.h>
 #include <dc/syscalls.h>
 
 #include <kos/dbglog.h>
-#include <kos/thread.h>
 
 /*
 
@@ -82,25 +83,6 @@ uint32_t bfont_set_background_color(uint32_t c) {
     return rv;
 }
 
-static int bfont_lock(void *d) {
-    (void)d;
-
-    return syscall_font_lock() == 0;
-}
-
-int lock_bfont(void) {
-    /* Just make sure no outside system took the lock */
-    thd_poll(bfont_lock, NULL, 0);
-
-    return 0;
-}
-
-int unlock_bfont(void) {
-    syscall_font_unlock();
-
-    return 0;
-}
-
 /* Shift-JIS -> JIS conversion */
 static uint32_t sjis2jis(uint32_t sjis) {
     unsigned int hib, lob;
@@ -128,8 +110,10 @@ static uint32_t euc2jis(uint32_t euc) {
     return euc & ~0x8080;
 }
 
+alignas(4) static uint8_t bfont_bits[BFONT_ICON_DIMEN * BFONT_ICON_DIMEN / 8];
+
 /* Given an ASCII character, find it in the BIOS font if possible */
-uint8_t *bfont_find_char(uint32_t ch) {
+static uint8_t *bfont_char_addr(uint32_t ch) {
     uint8_t *fa = get_font_address();
     /* By default, map to a space */
     uint32_t index = 72 << 2;
@@ -146,7 +130,7 @@ uint8_t *bfont_find_char(uint32_t ch) {
 }
 
 /* JIS -> (kuten) -> address conversion */
-uint8_t *bfont_find_char_jp(uint32_t ch) {
+static uint8_t *bfont_char_jp_addr(uint32_t ch) {
     uint8_t *fa = get_font_address();
     uint32_t ku, ten, kuten = 0;
 
@@ -179,9 +163,43 @@ uint8_t *bfont_find_char_jp(uint32_t ch) {
 
 
 /* Half-width kana -> address conversion */
-uint8_t *bfont_find_char_jp_half(uint32_t ch) {
+static uint8_t *bfont_char_jp_half_addr(uint32_t ch) {
     uint8_t *fa = get_font_address();
     return fa + (32 + ch) * (BFONT_THIN_WIDTH*BFONT_HEIGHT/8);
+}
+
+static uint8_t *bfont_copy_bits(uint8_t *src, size_t len) {
+    uint32_t *dst = (uint32_t *)bfont_bits;
+    uint32_t *s = (uint32_t *)src;
+    size_t i;
+
+    if(!src)
+        return NULL;
+
+    if(g1bus_lock() < 0)
+        return NULL;
+
+    for(i = 0; i < len / 4; ++i) {
+        dst[i] = s[i];
+    }
+
+    g1bus_unlock();
+    return bfont_bits;
+}
+
+uint8_t *bfont_find_char(uint32_t ch) {
+    return bfont_copy_bits(bfont_char_addr(ch), BFONT_BYTES_PER_CHAR);
+}
+
+uint8_t *bfont_find_char_jp(uint32_t ch) {
+    if(bfont_code_mode == BFONT_CODE_ISO8859_1)
+        return NULL;
+
+    return bfont_copy_bits(bfont_char_jp_addr(ch), BFONT_BYTES_PER_WIDE_CHAR);
+}
+
+uint8_t *bfont_find_char_jp_half(uint32_t ch) {
+    return bfont_copy_bits(bfont_char_jp_half_addr(ch), BFONT_BYTES_PER_CHAR);
 }
 
 /* Draws one half-width row of a character to an output buffer of bit depth in bits per pixel */
@@ -245,7 +263,7 @@ size_t bfont_draw_ex(void *buf, uint32_t bufwidth, uint32_t fg, uint32_t bg,
         return 0;
     }
 
-    if(lock_bfont() < 0) {
+    if(g1bus_lock() < 0) {
         dbglog(DBG_ERROR, "bfont_draw_ex: error requesting font access\n");
         return 0;
     }
@@ -254,12 +272,12 @@ size_t bfont_draw_ex(void *buf, uint32_t bufwidth, uint32_t fg, uint32_t bg,
     if(bfont_code_mode == BFONT_CODE_RAW)
         ch = get_font_address() + c;
     else if(wide && ((bfont_code_mode == BFONT_CODE_EUC) || (bfont_code_mode == BFONT_CODE_SJIS)))
-        ch = bfont_find_char_jp(c);
+        ch = bfont_char_jp_addr(c);
     else {
         if(iskana)
-            ch = bfont_find_char_jp_half(c);
+            ch = bfont_char_jp_half_addr(c);
         else
-            ch = bfont_find_char(c);
+            ch = bfont_char_addr(c);
     }
 
     /* Increment over the height of the font. 3bytes at a time (2 thin or 1 wide row) */
@@ -281,8 +299,7 @@ size_t bfont_draw_ex(void *buf, uint32_t bufwidth, uint32_t fg, uint32_t bg,
         else buffer += ((bufwidth - BFONT_WIDE_WIDTH)*bpp)/8;
     }
 
-    if(unlock_bfont() < 0)
-        dbglog(DBG_ERROR, "bfont_draw_ex: error releasing font access\n");
+    g1bus_unlock();
 
     /* Return the horizontal distance covered in bytes */
     if(wide)
@@ -463,5 +480,5 @@ uint8_t *bfont_find_icon(bfont_vmu_icon_t icon) {
         (icon * BFONT_ICON_DIMEN * BFONT_ICON_DIMEN / 8);
     uint8_t *fa = get_font_address();
 
-    return fa + icon_offset;
+    return bfont_copy_bits(fa + icon_offset, BFONT_ICON_DIMEN * BFONT_ICON_DIMEN / 8);
 }
