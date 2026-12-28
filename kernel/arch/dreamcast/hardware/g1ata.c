@@ -10,7 +10,7 @@
 #include <stdlib.h>
 
 #include <dc/g1ata.h>
-#include <dc/asic.h>
+#include <dc/g1bus.h>
 #include <dc/memory.h>
 
 #include <kos/cache.h>
@@ -97,26 +97,6 @@ typedef struct ata_devdata {
 #define G1_ATA_STATUS_REG       0xA05F709C      /* Read */
 #define G1_ATA_COMMAND_REG      0xA05F709C      /* Write */
 
-/* PIO-related registers. */
-#define G1_ATA_PIO_RACCESS_WAIT 0xA05F7490      /* Write-only */
-#define G1_ATA_PIO_WACCESS_WAIT 0xA05F7494      /* Write-only */
-
-/* DMA-related registers. */
-#define G1_ATA_DMA_RACCESS_WAIT 0xA05F74A0      /* Write-only */
-#define G1_ATA_DMA_WACCESS_WAIT 0xA05F74A4      /* Write-only */
-#define G1_ATA_DMA_ADDRESS      0xA05F7404      /* Read/Write */
-#define G1_ATA_DMA_LENGTH       0xA05F7408      /* Read/Write */
-#define G1_ATA_DMA_DIRECTION    0xA05F740C      /* Read/Write */
-#define G1_ATA_DMA_ENABLE       0xA05F7414      /* Read/Write */
-#define G1_ATA_DMA_STATUS       0xA05F7418      /* Read/Write */
-
-/* Protection register code. */
-#define G1_DMA_UNLOCK_CODE      0x8843
-/* System memory protection unlock value. */
-#define G1_DMA_UNLOCK_SYSMEM    (G1_DMA_UNLOCK_CODE << 16 | 0x407F)
-/* All memory protection unlock value. */
-#define G1_DMA_UNLOCK_ALLMEM    (G1_DMA_UNLOCK_CODE << 16 | 0x007F)
-
 /* Bitmasks for the STATUS_REG/ALT_STATUS registers. */
 #define G1_ATA_SR_ERR   0x01
 #define G1_ATA_SR_IDX   0x02
@@ -155,12 +135,8 @@ typedef struct ata_devdata {
 #define ATA_MAX_SECTORS_LBA48       65536
 
 /* Access timing data. */
-#define G1_ACCESS_WDMA_MODE2        0x00001001
-#define G1_ACCESS_PIO_DEFAULT       0x00000222
-
-/* DMA Settings. */
-#define G1_DMA_TO_DEVICE            0
-#define G1_DMA_TO_MEMORY            1
+#define ATA_G1_ACCESS_WDMA_MODE2    0x00001001
+#define ATA_G1_ACCESS_PIO_MODE3     0x00000222
 
 /* Macros to access the ATA registers */
 #define OUT32(addr, data) *((volatile uint32_t *)(addr)) = data
@@ -178,13 +154,12 @@ static uint8_t orig_dev = 0x00;
 /* Variables related to DMA. */
 static int dma_in_progress = 0;
 static uint8_t dma_cmd = 0;
+static volatile uint8_t ata_status = 0;
 static size_t dma_nb_sectors = 0;
 static uint64_t dma_sector = 0;
+static const void *dma_buf;
 static semaphore_t dma_done = SEM_INITIALIZER(0);
-static asic_evt_handler_entry_t old_dma_irq;
-
-/* From cdrom.c */
-extern semaphore_t _g1_ata_sem;
+static int dma_irq_hnd = -1;
 
 #define g1_ata_wait_status(n) \
     do {} while((IN8(G1_ATA_STATUS_REG) & (n)))
@@ -202,22 +177,28 @@ static inline int use_lba28(uint64_t sector, size_t count) {
 
 #define CAN_USE_LBA48() ((device.command_sets & (1 << 26)))
 
-/* Is a G1 DMA in progress? */
-int g1_dma_in_progress(void) {
-    return IN32(G1_ATA_DMA_STATUS);
+extern void fs_iso9660_release_stream(void) __attribute__((weak));
+
+static int g1_ata_mutex_lock(void) {
+    if(g1bus_lock()) {
+        return -1;
+    }
+
+    if(fs_iso9660_release_stream && hardware_sys_mode(NULL) == HW_TYPE_RETAIL) {
+        fs_iso9660_release_stream();
+    }
+
+    g1bus_timing_pio(ATA_G1_ACCESS_PIO_MODE3, ATA_G1_ACCESS_PIO_MODE3);
+    g1bus_timing_dma(ATA_G1_ACCESS_WDMA_MODE2, ATA_G1_ACCESS_WDMA_MODE2);
+    return 0;
 }
 
-/* G1 mutex handling. */
-inline int g1_ata_mutex_lock(void) {
-    return sem_wait_irqsafe(&_g1_ata_sem);
-}
-
-inline int g1_ata_mutex_unlock(void) {
+static int g1_ata_mutex_unlock(void) {
     /* Make sure to select the GD-ROM drive back. */
     if(hardware_sys_mode(NULL) == HW_TYPE_RETAIL) {
         g1_ata_select_device(G1_ATA_MASTER);
     }
-    return sem_signal(&_g1_ata_sem);
+    return g1bus_unlock();
 }
 
 static void g1_ata_set_sector_and_count(uint64_t sector, size_t count, int lba28) {
@@ -238,6 +219,8 @@ static void g1_ata_set_sector_and_count(uint64_t sector, size_t count, int lba28
 }
 
 static void g1_dma_done(void) {
+    ata_status = IN8(G1_ATA_STATUS_REG);
+
     /* Signal the calling thread to continue, if it is blocking. */
     if(sem_count(&dma_done)) {
         sem_signal(&dma_done);
@@ -256,12 +239,14 @@ static void g1_dma_irq_hnd(uint32_t code, void *data) {
     uint8_t status;
 
     /* XXXX: Probably should look at the code to make sure it isn't an error. */
+    (void)code;
     (void)data;
 
     if(dma_in_progress && !can_lba48 && dma_nb_sectors > ATA_MAX_SECTORS_LBA28) {
         dma_sector += ATA_MAX_SECTORS_LBA28;
         dma_nb_sectors -= ATA_MAX_SECTORS_LBA28;
         nb_sectors = dma_nb_sectors <= ATA_MAX_SECTORS_LBA28 ? dma_nb_sectors : ATA_MAX_SECTORS_LBA28;
+        dma_buf = (const uint8_t *)dma_buf + ATA_MAX_SECTORS_LBA28 * 512;
 
         /* Make sure to acknowledge the IRQ before continuing */
         status = IN8(G1_ATA_STATUS_REG);
@@ -277,34 +262,28 @@ static void g1_dma_irq_hnd(uint32_t code, void *data) {
         g1_ata_select_device(G1_ATA_SLAVE | G1_ATA_LBA_MODE |
             ((dma_sector >> 24) & 0x0F));
         g1_ata_set_sector_and_count(dma_sector, nb_sectors, 1);
-        OUT32(G1_ATA_DMA_ADDRESS, IN32(G1_ATA_DMA_ADDRESS) + ATA_MAX_SECTORS_LBA28 * 512);
-        OUT32(G1_ATA_DMA_LENGTH, nb_sectors * 512);
 
-        if(dma_cmd == ATA_CMD_WRITE_DMA)
-            OUT8(G1_ATA_DMA_DIRECTION, G1_DMA_TO_DEVICE);
-        else
-            OUT8(G1_ATA_DMA_DIRECTION, G1_DMA_TO_MEMORY);
+        if(g1bus_dma_prepare(dma_buf, nb_sectors * 512,
+                          dma_cmd != ATA_CMD_WRITE_DMA, false)) {
+            g1_dma_done();
+            return;
+        }
 
         /* Write out the command to the device. */
         OUT8(G1_ATA_COMMAND_REG, dma_cmd);
 
         /* Re-start the DMA transfer. */
-        OUT32(G1_ATA_DMA_STATUS, 1);
+        g1bus_dma_begin();
     }
     else if(dma_in_progress) {
         g1_dma_done();
-    }
-    else {
-        if(old_dma_irq.hdl) {
-            old_dma_irq.hdl(code, old_dma_irq.data);
-        }
     }
 }
 
 static int g1_ata_dma_done(void *d) {
     (void)d;
 
-    return !g1_dma_in_progress();
+    return !g1bus_dma_in_progress();
 }
 
 /* Set the device select register to select a particular device. */
@@ -318,7 +297,7 @@ uint8_t g1_ata_select_device(uint8_t dev) {
         if(irq_inside_int()) {
             /* If there's a DMA going, then punt. We don't want to sit around
                forever waiting... */
-            if(g1_dma_in_progress())
+            if(g1bus_dma_in_progress())
                 return 0x0F;
 
             if(IN8(G1_ATA_STATUS_REG) & (G1_ATA_SR_DRQ | G1_ATA_SR_BSY))
@@ -353,19 +332,16 @@ static inline int g1_ata_wait_drq(void) {
     return (val & (G1_ATA_SR_ERR | G1_ATA_SR_DF)) ? -1 : 0;
 }
 
-static int dma_common(uint8_t cmd, size_t nsects, uint32_t addr, int dir,
+static int dma_common(uint8_t cmd, size_t nsects, const void *buf, bool to_memory,
                       int block) {
-    uint8_t status;
-
     dma_cmd = cmd;
+    dma_buf = buf;
 
-    /* Set the DMA parameters up. */
-    OUT32(G1_ATA_DMA_ADDRESS, addr);
-    OUT32(G1_ATA_DMA_LENGTH, nsects * 512);
-    OUT32(G1_ATA_DMA_DIRECTION, dir);
-
-    /* Enable G1 DMA. */
-    OUT32(G1_ATA_DMA_ENABLE, 1);
+    if(g1bus_dma_prepare(buf, nsects * 512, to_memory, true)) {
+        dma_in_progress = 0;
+        g1_ata_mutex_unlock();
+        return -1;
+    }
 
     /* Wait until the drive is ready to accept the command. */
     g1_ata_wait_nbsy();
@@ -375,16 +351,13 @@ static int dma_common(uint8_t cmd, size_t nsects, uint32_t addr, int dir,
     OUT8(G1_ATA_COMMAND_REG, cmd);
 
     /* Start the DMA transfer. */
-    OUT32(G1_ATA_DMA_STATUS, 1);
+    g1bus_dma_begin();
 
     if(block) {
         sem_wait(&dma_done);
 
-        /* Ack the IRQ. */
-        status = IN8(G1_ATA_STATUS_REG);
-
         /* Was there an error doing the transfer? */
-        if(status & G1_ATA_SR_ERR) {
+        if(ata_status & G1_ATA_SR_ERR) {
             errno = EIO;
             return -1;
         }
@@ -705,9 +678,6 @@ int g1_ata_read_lba_dma(uint64_t sector, size_t count, void *buf,
         dcache_inval_range(addr, count * 512);
     }
 
-    /* Use the physical memory address. */
-    addr &= MEM_AREA_CACHE_MASK;
-
     /* Lock the mutex. It will be unlocked later in the IRQ handler. */
     if(g1_ata_mutex_lock())
         return -1;
@@ -716,7 +686,7 @@ int g1_ata_read_lba_dma(uint64_t sector, size_t count, void *buf,
     old = irq_disable();
 
     /* Make sure there is no DMA in progress already. */
-    if(dma_in_progress || g1_dma_in_progress()) {
+    if(dma_in_progress || g1bus_dma_in_progress()) {
         irq_restore(old);
         g1_ata_mutex_unlock();
         dbglog(DBG_KDEBUG, "g1_ata_read_lba_dma: DMA in progress\n");
@@ -752,7 +722,7 @@ int g1_ata_read_lba_dma(uint64_t sector, size_t count, void *buf,
     g1_ata_set_sector_and_count(sector, count, lba28);
 
     /* Do the rest of the work... */
-    return dma_common(cmd, count, addr, G1_DMA_TO_MEMORY, block);
+    return dma_common(cmd, count, buf, true, block);
 }
 
 int g1_ata_write_lba(uint64_t sector, size_t count, const void *buf) {
@@ -895,9 +865,6 @@ int g1_ata_write_lba_dma(uint64_t sector, size_t count, const void *buf,
         dcache_wback_range(addr, count * 512);
     }
 
-    /* Use the physical memory address. */
-    addr &= MEM_AREA_CACHE_MASK;
-
     /* Lock the mutex. It will be unlocked in the IRQ handler later. */
     if(g1_ata_mutex_lock())
         return -1;
@@ -906,7 +873,7 @@ int g1_ata_write_lba_dma(uint64_t sector, size_t count, const void *buf,
     old = irq_disable();
 
     /* Make sure there is no DMA in progress already. */
-    if(dma_in_progress || g1_dma_in_progress()) {
+    if(dma_in_progress || g1bus_dma_in_progress()) {
         irq_restore(old);
         g1_ata_mutex_unlock();
         dbglog(DBG_KDEBUG, "g1_ata_write_lba_dma: DMA in progress\n");
@@ -942,7 +909,7 @@ int g1_ata_write_lba_dma(uint64_t sector, size_t count, const void *buf,
     g1_ata_set_sector_and_count(sector, count, lba28);
 
     /* Do the rest of the work... */
-    return dma_common(cmd, count, addr, G1_DMA_TO_DEVICE, block);
+    return dma_common(cmd, count, buf, false, block);
 }
 
 int g1_ata_flush(void) {
@@ -1099,17 +1066,14 @@ static int g1_ata_scan(void) {
 
     /* Set our transfer modes. */
     if(!g1_ata_set_transfer_mode(ATA_TRANSFER_PIO_DEFAULT)) {
-        OUT32(G1_ATA_PIO_RACCESS_WAIT, G1_ACCESS_PIO_DEFAULT);
-        OUT32(G1_ATA_PIO_WACCESS_WAIT, G1_ACCESS_PIO_DEFAULT);
+        g1bus_timing_pio(ATA_G1_ACCESS_PIO_MODE3, ATA_G1_ACCESS_PIO_MODE3);
     }
 
     /* Do we support Multiword DMA mode 2? If so, enable it. Otherwise, we won't
        even bother doing DMA at all. */
     if(device.wdma_modes & 0x0004) {
         if(!g1_ata_set_transfer_mode(ATA_TRANSFER_WDMA(2))) {
-            OUT32(G1_ATA_DMA_RACCESS_WAIT, G1_ACCESS_WDMA_MODE2);
-            OUT32(G1_ATA_DMA_WACCESS_WAIT, G1_ACCESS_WDMA_MODE2);
-            OUT32(G1_ATA_DMA_PROTECTION | MEM_AREA_P2_BASE, G1_DMA_UNLOCK_ALLMEM);
+            g1bus_timing_dma(ATA_G1_ACCESS_WDMA_MODE2, ATA_G1_ACCESS_WDMA_MODE2);
         }
         else {
             device.wdma_modes = 0;
@@ -1413,15 +1377,10 @@ int g1_ata_init(void) {
         return -1;
     }
 
-    /* Hook all the DMA related events. */
-    old_dma_irq = asic_evt_set_handler(ASIC_EVT_GD_DMA, g1_dma_irq_hnd, NULL);
-    asic_evt_set_handler(ASIC_EVT_GD_DMA_OVERRUN, g1_dma_irq_hnd, NULL);
-    asic_evt_set_handler(ASIC_EVT_GD_DMA_ILLADDR, g1_dma_irq_hnd, NULL);
+    dma_irq_hnd = g1bus_dma_handler_add(g1_dma_irq_hnd, NULL);
 
-    if(old_dma_irq.hdl == NULL) {
-        asic_evt_enable(ASIC_EVT_GD_DMA, ASIC_IRQB);
-        asic_evt_enable(ASIC_EVT_GD_DMA_OVERRUN, ASIC_IRQB);
-        asic_evt_enable(ASIC_EVT_GD_DMA_ILLADDR, ASIC_IRQB);
+    if(dma_irq_hnd < 0) {
+        return -1;
     }
 
     initted = 1;
@@ -1442,25 +1401,8 @@ void g1_ata_shutdown(void) {
 
     memset(&device, 0, sizeof(device));
 
-    /* Unhook the events and disable the IRQs. */
-    if(old_dma_irq.hdl) {
-        /* CDROM driver uses the same handler for 3 events. */
-        asic_evt_set_handler(ASIC_EVT_GD_DMA,
-            old_dma_irq.hdl, old_dma_irq.data);
-        asic_evt_set_handler(ASIC_EVT_GD_DMA_OVERRUN,
-            old_dma_irq.hdl, old_dma_irq.data);
-        asic_evt_set_handler(ASIC_EVT_GD_DMA_ILLADDR,
-            old_dma_irq.hdl, old_dma_irq.data);
-
-        old_dma_irq.hdl = NULL;
+    if(dma_irq_hnd >= 0) {
+        g1bus_dma_handler_remove(dma_irq_hnd);
+        dma_irq_hnd = -1;
     }
-    else {
-        asic_evt_disable(ASIC_EVT_GD_DMA, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA);
-        asic_evt_disable(ASIC_EVT_GD_DMA_OVERRUN, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA_OVERRUN);
-        asic_evt_disable(ASIC_EVT_GD_DMA_ILLADDR, ASIC_IRQB);
-        asic_evt_remove_handler(ASIC_EVT_GD_DMA_ILLADDR);
-    }
-
 }

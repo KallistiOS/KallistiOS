@@ -2,7 +2,7 @@
 
    dc/g1ata.h
    Copyright (C) 2013, 2014 Lawrence Sebald
-   Copyright (C) 2023, 2024, 2025 Ruslan Rostovtsev
+   Copyright (C) 2023, 2024, 2025, 2026 Ruslan Rostovtsev
 */
 
 /** \file    dc/g1ata.h
@@ -108,104 +108,12 @@ __BEGIN_DECLS
 #define G1_ATA_LBA_MODE     0x40
 /** @} */
 
-/** \defgroup g1ata_protect   G1 ATA protection
-    \brief                 G1 Bus and DMA protection
-    \ingroup                g1ata
-    @{
-*/
-/** \brief   G1 ATA bus protection register.
-    \ingroup g1ata
-
-    Used to check BIOS contents in the Holly.
-*/
-#define G1_ATA_BUS_PROTECTION       0x005F74E4
-
-/** \brief   G1 ATA bus protection status register.
-    \ingroup g1ata
-
-    Used to determine the status of the check in the Holly.
-*/
-#define G1_ATA_BUS_PROTECTION_STATUS 0x005F74EC
-
-/** \brief   G1 ATA bus protection in progress state.
-    \ingroup g1ata
-*/
-#define G1_ATA_BUS_PROTECTION_STATUS_IN_PROGRESS 0x00
-
-/** \brief   G1 ATA bus protection failed state.
-    \ingroup g1ata
-*/
-#define G1_ATA_BUS_PROTECTION_STATUS_FAILED      0x02
-
-/** \brief   G1 ATA bus protection passed state.
-    \ingroup g1ata
-*/
-#define G1_ATA_BUS_PROTECTION_STATUS_PASSED      0x03
-
-/** \brief   G1 ATA DMA protection register.
-    \ingroup g1ata
-*/
-#define G1_ATA_DMA_PROTECTION    0x005F74B8
-
-/** \brief   G1 ATA DMA protection register code.
-    \ingroup g1ata
-*/
-#define G1_ATA_DMA_UNLOCK_CODE   0x8843
-
-/** \brief   System memory DMA protection unlock value.
-    \ingroup g1ata
-*/
-#define G1_ATA_DMA_UNLOCK_SYSMEM (G1_ATA_DMA_UNLOCK_CODE << 16 | 0x407F)
-
-/** \brief   All memory DMA protection unlock value.
-    \ingroup g1ata
-*/
-#define G1_ATA_DMA_UNLOCK_ALLMEM (G1_ATA_DMA_UNLOCK_CODE << 16 | 0x007F)
-/** @} */
-
-/** \brief   Is there a G1 DMA in progress currently?
-    \ingroup g1ata
-
-    This function returns non-zero if a DMA is in progress. This can be used to
-    check on the completion of DMA transfers when non-blocking mode was selected
-    at transfer time.
-
-    \return                 0 if no DMA is in progress, nonzero otherwise.
-*/
-int g1_dma_in_progress(void);
-
-/** \brief   Lock the G1 ATA mutex.
-    \ingroup g1ata
-
-    This function locks the mutex that arbitrates access to the ATA bus. You
-    should never have to do this on your own unless you're accessing devices
-    manually yourself.
-
-    \return                 0 on success, -1 on failure.
-    \note                   Failure conditions are exactly the same as the
-                            \ref mutex_lock() function.
-*/
-int g1_ata_mutex_lock(void);
-
-/** \brief   Unlock the G1 ATA mutex.
-    \ingroup g1ata
-
-    This function unlocks the mutex that arbitrates access to the ATA bus. You
-    should never have to do this on your own unless you're accessing devices
-    manually yourself.
-
-    \return                 0 on success, -1 on failure.
-    \note                   Failure conditions are exactly the same as the
-                            \ref mutex_unlock() function.
-*/
-int g1_ata_mutex_unlock(void);
-
 /** \brief   Set the active ATA device.
     \ingroup g1ata
 
     This function sets the device that any further ATA commands will go to. You
     shouldn't have to ever call this yourself, as it should be done for you by
-    any of the access functions. This must be called with the ATA lock held.
+    any of the access functions. This must be called with the G1 bus lock held.
 
     \param  dev             The device to access (generally either
                             \ref G1_ATA_MASTER or \ref G1_ATA_SLAVE).
