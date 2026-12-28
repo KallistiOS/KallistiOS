@@ -33,10 +33,8 @@ OBJS += sq.o sq_fast_cpy.o scif.o sci.o ubc.o dmac.o wdt.o
 # SPI device support
 OBJS += scif-spi.o sd.o
 
-# G1 Bus ATA support
-ifneq ($(KOS_SUBARCH), naomi)
-	OBJS += g1ata.o
-endif
+# G1 bus
+OBJS += g1bus.o g1ata.o
 
 SUBDIRS = pvr maple
 

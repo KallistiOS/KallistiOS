@@ -7,24 +7,6 @@
 
 include kos.h
 
-# G1 Bus
-g1_dma_in_progress
-g1_ata_mutex_lock
-g1_ata_mutex_unlock
-g1_ata_select_device
-g1_ata_read_chs
-g1_ata_write_chs
-g1_ata_read_lba
-g1_ata_read_lba_dma
-g1_ata_write_lba
-g1_ata_write_lba_dma
-g1_ata_flush
-g1_ata_lba_mode
-g1_ata_blockdev_for_partition
-g1_ata_blockdev_for_device
-g1_ata_init
-g1_ata_shutdown
-
 # Bios Font
 bfont_set_foreground_color
 bfont_set_background_color
