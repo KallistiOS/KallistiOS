@@ -213,13 +213,14 @@ static void snd_pcm16_split_unaligned(void *buffer, void *left, void *right, siz
     for(; len >= 8; len -= 8) {
         dcache_pref_line(buf + 8);
 
+        /* Earlier frame goes to the low half (lower address). */
         data = *buf++;
-        left_val = (data & 0xffff) << 16;
-        right_val = (data >> 16) << 16;
+        left_val = (data & 0xffff);
+        right_val = (data >> 16);
 
         data = *buf++;
-        left_val |= (data & 0xffff);
-        right_val |= (data >> 16);
+        left_val |= (data & 0xffff) << 16;
+        right_val |= (data >> 16) << 16;
 
         if(__is_aligned(left_ptr, 32)) {
             dcache_alloc_line_with_value(left_ptr++, left_val);
@@ -259,12 +260,13 @@ void snd_pcm16_split_sq(uint32_t *data, uintptr_t left, uintptr_t right, size_t 
     /* Make sure the FIFOs are empty */
     g2_fifo_wait();
 
-    /* Separating channels and fill/write queues as many times as necessary. */
+    /* Separating channels and fill/write queues as many times as necessary.
+       Earlier frame of each pair goes to the low half (lower address). */
     for(; remain >= 128; remain -= 128) {
 
         /* Fill SQ0 */
         for(i = 0; i < 16; i += 2) {
-            masked_left[i / 2] = (s[i * 2] << 16) | s[(i + 1) * 2];
+            masked_left[i / 2] = s[i * 2] | ((uint32_t)s[(i + 1) * 2] << 16);
         }
 
         /* Write-back SQ0 */
@@ -272,7 +274,7 @@ void snd_pcm16_split_sq(uint32_t *data, uintptr_t left, uintptr_t right, size_t 
 
         /* Fill SQ1 */
         for(i = 16; i < 32; i += 2) {
-            masked_left[i / 2] = (s[i * 2] << 16) | s[(i + 1) * 2];
+            masked_left[i / 2] = s[i * 2] | ((uint32_t)s[(i + 1) * 2] << 16);
         }
 
         /* Write-back SQ1 */
@@ -281,7 +283,7 @@ void snd_pcm16_split_sq(uint32_t *data, uintptr_t left, uintptr_t right, size_t 
 
         /* Fill SQ0 */
         for(i = 0; i < 16; i += 2) {
-            masked_right[i / 2] = (s[(i * 2) + 1] << 16) | s[((i + 1) * 2) + 1];
+            masked_right[i / 2] = s[(i * 2) + 1] | ((uint32_t)s[((i + 1) * 2) + 1] << 16);
         }
 
         /* Write-back SQ0 */
@@ -289,7 +291,7 @@ void snd_pcm16_split_sq(uint32_t *data, uintptr_t left, uintptr_t right, size_t 
 
         /* Fill SQ1 */
         for(i = 16; i < 32; i += 2) {
-            masked_right[i / 2] = (s[(i * 2) + 1] << 16) | s[((i + 1) * 2) + 1];
+            masked_right[i / 2] = s[(i * 2) + 1] | ((uint32_t)s[((i + 1) * 2) + 1] << 16);
         }
 
         /* Write-back SQ1 */
