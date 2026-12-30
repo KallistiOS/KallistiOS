@@ -18,6 +18,7 @@
 #include <dc/net/lan_adapter.h>
 #include <dc/net/w5500_adapter.h>
 #include <dc/vblank.h>
+#include <dc/g1bus.h>
 
 static int initted = 0;
 static uint32_t sysmode;
@@ -68,6 +69,7 @@ int hardware_periph_init(void) {
     /* Init sound */
     spu_init();
     g2_dma_init();
+    g1bus_init();
 
     if(!KOS_PLATFORM_IS_NAOMI) {
         /* Init CD-ROM.. NOTE: NO GD-ROM SUPPORT. ONLY CDs/CDRs. */

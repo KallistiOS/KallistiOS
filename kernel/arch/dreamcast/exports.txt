@@ -2,6 +2,7 @@ include kos.h
 include dc/sound/sound.h
 include dc/maple/mie.h
 include dc/net/w5500_adapter.h
+include dc/g1bus.h
 
 # Cache management
 arch_icache_inval_range
@@ -27,6 +28,39 @@ g2_write_block_16
 g2_read_block_32
 g2_write_block_32
 g2_fifo_wait
+
+# G1 Bus
+g1bus_init
+g1bus_shutdown
+g1bus_lock
+g1bus_unlock
+g1bus_timing_rom
+g1bus_timing_flash
+g1bus_timing_pio
+g1bus_timing_dma
+g1bus_dma_prepare
+g1bus_dma_begin
+g1bus_dma_start
+g1bus_dma_abort
+g1bus_dma_in_progress
+g1bus_dma_transferred
+g1bus_dma_handler_add
+g1bus_dma_handler_remove
+
+# ATA
+g1_ata_select_device
+g1_ata_read_chs
+g1_ata_write_chs
+g1_ata_read_lba
+g1_ata_read_lba_dma
+g1_ata_write_lba
+g1_ata_write_lba_dma
+g1_ata_flush
+g1_ata_lba_mode
+g1_ata_blockdev_for_partition
+g1_ata_blockdev_for_device
+g1_ata_init
+g1_ata_shutdown
 
 # VBlank
 vblank_handler_add

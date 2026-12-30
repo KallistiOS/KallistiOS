@@ -5,7 +5,7 @@
    Copyright (C) 2001 Andrew Kieschnick
    Copyright (C) 2002 Bero
    Copyright (C) 2012, 2013, 2014, 2016 Lawrence Sebald
-   Copyright (C) 2025 Ruslan Rostovtsev
+   Copyright (C) 2025, 2026 Ruslan Rostovtsev
 
 */
 
@@ -31,6 +31,7 @@ ISO9660 systems, as these were used as references as well.
 
 #include <dc/fs_iso9660.h>
 #include <dc/cdrom.h>
+#include <dc/g1bus.h>
 #include <dc/vblank.h>
 
 #include <kos/thread.h>
@@ -902,9 +903,13 @@ static off_t iso_seek(void * h, off_t offset, int whence) {
     /* Check bounds */
     if(fd->ptr > fd->size) fd->ptr = fd->size;
 
-    if(fd == stream_fd && old_ptr != fd->ptr) {
-        iso_abort_stream();
-        // dbglog(DBG_DEBUG, "Stream stop on seek: %ld != %ld\n", old_ptr, fd->ptr);
+    if(old_ptr != fd->ptr) {
+        fd->stream_part = 0;
+
+        if(fd == stream_fd) {
+            iso_abort_stream();
+            // dbglog(DBG_DEBUG, "Stream stop on seek: %ld != %ld\n", old_ptr, fd->ptr);
+        }
     }
 
     return fd->ptr;
@@ -1314,4 +1319,11 @@ void fs_iso9660_shutdown(void) {
     mutex_destroy(&iso_mutex);
 
     nmmgr_handler_remove(&vh.nmmgr);
+}
+
+void fs_iso9660_release_stream(void) {
+    if(stream_fd) {
+        cdrom_stream_stop(false);
+        stream_fd = NULL;
+    }
 }

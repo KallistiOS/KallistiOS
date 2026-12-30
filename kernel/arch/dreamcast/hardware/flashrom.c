@@ -18,9 +18,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <dc/flashrom.h>
+#include <dc/g1bus.h>
 #include <dc/syscalls.h>
 #include <kos/dbglog.h>
-#include <kos/irq.h>
 #include <kos/net.h>
 
 static void strcpy_no_term(char *dest, const char *src, size_t destsize) {
@@ -45,45 +45,31 @@ static void strcpy_with_term(char *dest, const char *src, size_t destsize) {
 
 int flashrom_info(int part, int *start_out, int *size_out) {
     uint32_t  ptrs[2];
-    int old, rv;
+    int rv;
 
-    old = irq_disable();
+    g1bus_lock_scoped();
 
     if(!(rv = syscall_flashrom_info(part, ptrs))) {
         *start_out = ptrs[0];
         *size_out = ptrs[1];
     }
 
-    irq_restore(old);
-
     return rv;
 }
 
 int flashrom_read(int offset, void *buffer_out, int bytes) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_read(offset, buffer_out, bytes);
-    irq_restore(old);
-    return rv;
+    g1bus_lock_scoped();
+    return syscall_flashrom_read(offset, buffer_out, bytes);
 }
 
 int flashrom_write(int offset, void *buffer, int bytes) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_write(offset, buffer, bytes);
-    irq_restore(old);
-    return rv;
+    g1bus_lock_scoped();
+    return syscall_flashrom_write(offset, buffer, bytes);
 }
 
 int flashrom_delete(int offset) {
-    int old, rv;
-
-    old = irq_disable();
-    rv = syscall_flashrom_delete(offset);
-    irq_restore(old);
-    return rv;
+    g1bus_lock_scoped();
+    return syscall_flashrom_delete(offset);
 }
 
 /* Higher level stuff follows */
