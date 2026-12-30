@@ -3,6 +3,7 @@
 
 CFLAGS = -O2 -Wall #-g#
 #LDFLAGS = -g
+LDLIBS = -lm
 
 all: wav2adpcm
 
