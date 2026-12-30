@@ -5,19 +5,19 @@
     Copyright (C) 2024 Andress Barajas
     Copyright (C) 2024 Stefanos Kornilios Mitsis Poiitidis
 
-    AICA adpcm seems same as YMZ280B adpcm. The only difference 
+    AICA adpcm seems same as YMZ280B adpcm. The only difference
     between YMZ280B and AICA adpcm is that the nibbles are swapped.
 
     The encode and decode algorithms for AICA adpcm - 2019 by superctr.
 
     This code is for little endian machine.
 
-    Originally modified by Megan Potter to read/write ADPCM WAV files, 
-    and to handle stereo (non-interleaved). 
-    
-    Modified by Andress Barajas to replace the GPL MAME encoding/decoding 
-    code with public domain code written by superctr. This version also 
-    handles interleaved stereo thanks to SKMP and can output headerless 
+    Originally modified by Megan Potter to read/write ADPCM WAV files,
+    and to handle stereo (non-interleaved).
+
+    Modified by Andress Barajas to replace the GPL MAME encoding/decoding
+    code with public domain code written by superctr. This version also
+    handles interleaved stereo thanks to SKMP and can output headerless
     audio data.
 
     Public domain code source:
@@ -302,7 +302,7 @@ int straight_copy(FILE *in, const char *outfile) {
 
     fseek(in, 0, SEEK_END);
     filesize = ftell(in);
-    rewind(in);  
+    rewind(in);
 
     buffer = malloc(filesize);
     if(!buffer) {
@@ -432,7 +432,7 @@ int wav2adpcm(const char *infile, const char *outfile) {
         wavhdr.block_align = (wavhdr.channels * wavhdr.bits_per_sample) / 8;
         wavhdr.byte_per_sec = (wavhdr.freq * wavhdr.channels * wavhdr.bits_per_sample) / 8;
         wavhdr.totalsize = adpcmsize + sizeof(wavhdr) + sizeof(wavhdr_chunk) - 8;
-        
+
         memcpy(wavhdr_chunk.hdr3, "data", 4);
         wavhdr_chunk.datasize = adpcmsize;
 
@@ -573,7 +573,7 @@ void usage() {
            "Copyright (C) 2002 BERO\n"
            "Copyright (C) 2024 Andress Barajas\n"
            "Copyright (C) 2024 SKMP\n\n"
-           
+
            "Usage:\n"
            "    wav2adpcm -t <infile.wav> <outfile.wav>       (To ADPCM)\n"
            "    wav2adpcm -i -t <infile.wav> <outfile.wav>    (To ADPCM with interleaved data)\n"
