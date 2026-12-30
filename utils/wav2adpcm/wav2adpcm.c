@@ -2,22 +2,25 @@
     aica adpcm <-> wave converter;
 
     Copyright (C) 2002 BERO <bero@geocities.co.jp>
-    Copyright (C) 2024 Andress Barajas
+    Copyright (C) 2024, 2026 Andress Barajas
     Copyright (C) 2024 Stefanos Kornilios Mitsis Poiitidis
 
-    AICA adpcm seems same as YMZ280B adpcm. The only difference 
+    AICA adpcm seems same as YMZ280B adpcm. The only difference
     between YMZ280B and AICA adpcm is that the nibbles are swapped.
 
-    The encode and decode algorithms for AICA adpcm - 2019 by superctr.
+    The original encode and decode algorithm for AICA adpcm - 2019 by superctr.
+    Made two changes so it decodes exactly how a Dreamcast does: the step size
+    is rounded differently (see ymz_step), and history is no longer scaled by
+    254 / 256 on every sample.
 
     This code is for little endian machine.
 
-    Originally modified by Megan Potter to read/write ADPCM WAV files, 
-    and to handle stereo (non-interleaved). 
-    
-    Modified by Andress Barajas to replace the GPL MAME encoding/decoding 
-    code with public domain code written by superctr. This version also 
-    handles interleaved stereo thanks to SKMP and can output headerless 
+    Originally modified by Megan Potter to read/write ADPCM WAV files,
+    and to handle stereo (non-interleaved).
+
+    Modified by Andress Barajas to replace the GPL MAME encoding/decoding
+    code with public domain code written by superctr. This version also
+    handles interleaved stereo thanks to SKMP and can output headerless
     audio data.
 
     Public domain code source:
@@ -55,6 +58,10 @@ typedef struct wavhdr_chunk {
 static int interleaved = 0;
 static int no_header = 0;
 
+/* How hard to try to hide the noise behind the sound (-s option), from 0 (off)
+   to 1 (strongest). 0.25 sounded better than 0 in a blind test. */
+static double noise_shape = 0.25;
+
 /* Output Formats */
 #define WAVE_FMT_PCM                   0x01 /* PCM */
 #define WAVE_FMT_YAMAHA_ADPCM_ITU_G723 0x14 /* ITU G.723 Yamaha ADPCM (KallistiOS) */
@@ -69,9 +76,15 @@ static inline int16_t ymz_step(uint8_t step, int16_t *history, int16_t *step_siz
 
     int sign = step & 8;
     int delta = step & 7;
-    int diff = ((1 + (delta << 1)) * *step_size) >> 3;
+    int diff = *step_size >> 3;
     int newval = *history;
     int nstep = (step_table[delta] * *step_size) >> 8;
+
+    /* Don't turn this into one multiply and shift. The AICA rounds each part down
+       on its own, and rounding once at the end gives different samples. */
+    if(delta & 1) diff += *step_size >> 2;
+    if(delta & 2) diff += *step_size >> 1;
+    if(delta & 4) diff += *step_size;
 
     /* Only found in the official AICA encoder
        but it's possible all chips (including ADPCM-B) does this. */
@@ -99,39 +112,363 @@ void adpcm2pcm(int16_t *outbuffer, uint8_t *buffer, size_t bytes) {
         if(!nibble)
             buffer++;
         nibble ^= 4;
-        history = history * 254 / 256; // High pass
         *outbuffer++ = ymz_step(step, &history, &step_size);
     }
 }
 
-void pcm2adpcm(uint8_t *outbuffer, int16_t *buffer, size_t bytes) {
-    long i;
-    int16_t step_size = 127;
-    int16_t history = 0;
-    uint8_t buf_sample = 0, nibble = 0;
-    uint32_t adpcm_sample;
-    size_t num_samples = bytes / 2; /* Divide by 2 to get the number of 16-bit samples */
+/* Hearing model.
 
-    for(i = 0;i < num_samples;i++) {
-        /* We remove a few bits_per_sample of accuracy to reduce some noise. */
-        int step = ((*buffer++) & -8) - history;
-        adpcm_sample = (abs(step) << 16) / (step_size << 14);
-        adpcm_sample = CLAMP(adpcm_sample, 0, 7);
-        if(step < 0)
-            adpcm_sample |= 8;
-        /* jn64 - Pack low nibble first to match adpcm2pcm() (and AICA behavior),
-           which decodes the low nibble of each byte before the high nibble. The
-           previous order wrote sample 0 into the high nibble, leaving a null low
-           nibble, so encode->decode was offset by one sample (a leading zero
-           sample, everything shifted, last sample dropped). Even samples go in
-           the low nibble, odd samples in the high nibble. */
-        if(!nibble)
-            buf_sample = adpcm_sample & 0x0F;
-        else
-            *outbuffer++ = buf_sample | (adpcm_sample << 4);
-        nibble ^= 1;
-        ymz_step(adpcm_sample, &history, &step_size);
+   A sound covers up noise at nearby frequencies. For each block of samples,
+   work out how much noise each frequency can cover and make a filter from it.
+   The encoder uses the filter to put its noise where it is hard to hear. */
+#define FILTER_ORDER    16
+#define FILTER_BLOCK    512     /* Samples that use the same filter */
+#define FFT_SIZE        2048    /* Samples to look at to make a filter */
+#define NUM_BANDS       64      /* Half a bark each, at most 52 are used */
+#define PI              3.14159265358979323846
+
+/* Split FFT_SIZE complex values into frequencies, in place */
+static void fft(double *re, double *im) {
+    int i, j, k, bit, len;
+
+    for(i = 1, j = 0; i < FFT_SIZE; i++) {
+        for(bit = FFT_SIZE >> 1; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+
+        if(i < j) {
+            double tmp = re[i];
+            re[i] = re[j];
+            re[j] = tmp;
+            tmp = im[i];
+            im[i] = im[j];
+            im[j] = tmp;
+        }
     }
+
+    for(len = 2; len <= FFT_SIZE; len <<= 1) {
+        for(k = 0; k < len / 2; k++) {
+            double c = cos(2 * PI * k / len), s = -sin(2 * PI * k / len);
+
+            for(i = k; i < FFT_SIZE; i += len) {
+                double a, b;
+
+                j = i + len / 2;
+                a = re[j] * c - im[j] * s;
+                b = re[j] * s + im[j] * c;
+                re[j] = re[i] - a;
+                im[j] = im[i] - b;
+                re[i] += a;
+                im[i] += b;
+            }
+        }
+    }
+}
+
+/* Convert Hz to half barks. Barks measure pitch the way the ear hears it. */
+static double half_barks(double hz) {
+    return 26 * atan(0.00076 * hz) + 7 * atan(hz / 7500 * hz / 7500);
+}
+
+/* The quietest sound the ear can hear at a frequency, in dB. This assumes that
+   the loudest possible sine plays at 90 dB. */
+static double quiet_threshold(double hz) {
+    double khz = hz < 50 ? 0.05 : hz / 1000;
+    double db = 3.64 * pow(khz, -0.8) - 6.5 * exp(-0.6 * (khz - 3.3) * (khz - 3.3))
+                + 0.001 * pow(khz, 4);
+
+    return db > 90 ? 90 : db;
+}
+
+/* Make the filter for the block at `start`. Its first value is always 1, so that
+   one is not stored. */
+static void hearing_filter(const int16_t *buffer, size_t num_samples, size_t start,
+                           double freq, float *filter) {
+    static double re[FFT_SIZE], im[FFT_SIZE];
+    double power[NUM_BANDS] = { 0 }, hidden[NUM_BANDS] = { 0 };
+    double lpc[FILTER_ORDER + 1] = { 1 }, prev[FILTER_ORDER + 1];
+    double full_scale = 32768.0 * FFT_SIZE / 4, error;
+    int count[NUM_BANDS] = { 0 };
+    int num_bands = (int)(half_barks(freq / 2) + 0.5) + 1;
+    int i, j;
+
+    for(i = 0; i < FFT_SIZE; i++) {
+        long long pos = (long long)start + FILTER_BLOCK / 2 - FFT_SIZE / 2 + i;
+
+        re[i] = im[i] = 0;
+        if(pos >= 0 && pos < (long long)num_samples)
+            re[i] = buffer[pos] * (0.5 - 0.5 * cos(2 * PI * i / FFT_SIZE));
+    }
+
+    fft(re, im);
+
+    for(i = 0; i <= FFT_SIZE / 2; i++) {
+        int band = (int)(half_barks(i * freq / FFT_SIZE) + 0.5);
+
+        power[band] += re[i] * re[i] + im[i] * im[i];
+        count[band]++;
+    }
+
+    /* A band also covers noise in the bands around it, but less the further away
+       they are: 27 dB less per bark below it, 10 dB less per bark above it */
+    for(i = 0; i < num_bands; i++) {
+        for(j = 0; j < num_bands; j++) {
+            double barks = (i - j) * 0.5;
+
+            if(count[j])
+                hidden[i] += power[j] / count[j]
+                             * pow(10, (barks < 0 ? 2.7 : -1.0) * barks);
+        }
+    }
+
+    for(i = 0; i <= FFT_SIZE / 2; i++) {
+        double hz = i * freq / FFT_SIZE, pos = half_barks(hz);
+        int band = (int)pos;
+        double low = hidden[band];
+        double high = band + 1 < num_bands ? hidden[band + 1] : low;
+        double quiet = 0.15 * full_scale * full_scale
+                       * pow(10, (quiet_threshold(hz) - 90) / 10);
+
+        re[i] = pow((low + (high - low) * (pos - band)) * 0.03 + quiet, noise_shape);
+        re[(FFT_SIZE - i) % FFT_SIZE] = re[i];
+    }
+
+    /* Turn the noise levels into a filter. This is standard linear prediction
+       (Levinson-Durbin). The FFT gives the autocorrelation that it needs. */
+    memset(im, 0, sizeof(im));
+    fft(re, im);
+    re[0] *= 1.00001;
+    error = re[0];
+
+    for(i = 1; i <= FILTER_ORDER; i++) {
+        double k = re[i];
+
+        for(j = 1; j < i; j++)
+            k += lpc[j] * re[i - j];
+        k = -k / error;
+
+        memcpy(prev, lpc, sizeof(prev));
+        for(j = 1; j < i; j++)
+            lpc[j] = prev[j] + k * prev[i - j];
+        lpc[i] = k;
+        error *= 1 - k * k;
+    }
+
+    for(i = 0; i < FILTER_ORDER; i++)
+        filter[i] = lpc[i + 1] * pow(0.995, i + 1);
+}
+
+/* Encoder search.
+
+   Each nibble also changes the step size, so the best nibble for this sample can
+   make the next samples worse. Instead of picking one nibble at a time, keep the
+   SEARCH_PATHS best encodings so far. For each sample, try a few nibbles on all
+   of them and keep the best ones again.
+
+   More paths are slower and barely help: 64 takes twice as long and is only
+   about 0.1 dB better. */
+#define SEARCH_PATHS    32
+#define SEARCH_REACH    2                   /* Nibbles to try above and below the nearest */
+#define SEARCH_CANDS    (SEARCH_PATHS * (2 * SEARCH_REACH + 1))
+#define SEARCH_WINDOW   8192                /* Samples to remember, must be even */
+#define SEARCH_HASH     1024                /* Must be a power of 2, > SEARCH_CANDS */
+
+/* One possible encoding of everything so far */
+typedef struct path {
+    double cost;        /* Total filtered error, lower is better */
+    float error;        /* Error of the last sample, not filtered */
+    int16_t history;    /* Decoder state after the last nibble */
+    int16_t step_size;
+    uint8_t parent;     /* Index of the path that this one continues */
+    uint8_t nibble;
+} path_t;
+
+/* How a path got to a sample. Used to read its nibbles back. */
+typedef struct trace {
+    uint8_t parent;
+    uint8_t nibble;
+} trace_t;
+
+typedef trace_t trace_row_t[SEARCH_PATHS];
+
+/* Move the `keep` best paths to the front. They are not sorted. */
+static void select_best(path_t *paths, int count, int keep) {
+    int low = 0, high = count - 1;
+
+    while(low < high) {
+        double pivot = paths[(low + high) / 2].cost;
+        int i = low, j = high;
+
+        while(i <= j) {
+            while(paths[i].cost < pivot) i++;
+            while(paths[j].cost > pivot) j--;
+            if(i <= j) {
+                path_t tmp = paths[i];
+                paths[i++] = paths[j];
+                paths[j--] = tmp;
+            }
+        }
+
+        if(keep - 1 <= j)
+            high = j;
+        else if(keep - 1 >= i)
+            low = i;
+        else
+            break;
+    }
+}
+
+/* Errors of the last few samples, newest first */
+typedef float errors_t[FILTER_ORDER];
+
+/* Add one sample to every path, in a few different ways. Returns how many new
+   paths that made. */
+static int extend_paths(const path_t *paths, const errors_t *errors, int count,
+                        const float *filter, int sample, path_t *cands) {
+    int16_t slots[SEARCH_HASH];
+    int i, j, num_cands = 0;
+
+    memset(slots, -1, sizeof(slots));
+
+    for(i = 0; i < count; i++) {
+        int diff = sample - paths[i].history;
+        int sign = diff < 0 ? 8 : 0;
+        int nearest = CLAMP((abs(diff) << 2) / paths[i].step_size, 0, 7);
+        int first = CLAMP(nearest - SEARCH_REACH, 0, 7);
+        int last = CLAMP(nearest + SEARCH_REACH, 0, 7);
+        float past = 0;
+
+        if(noise_shape > 0)
+            for(j = 0; j < FILTER_ORDER; j++)
+                past += filter[j] * errors[i][j];
+
+        for(j = first; j <= last; j++) {
+            path_t next = paths[i];
+            uint32_t slot;
+            double weighted;
+
+            next.parent = i;
+            next.nibble = sign | j;
+            ymz_step(next.nibble, &next.history, &next.step_size);
+            next.error = sample - next.history;
+            weighted = (double)next.error + past;
+            next.cost += weighted * weighted;
+
+            /* If two paths end in the same decoder state, only keep the better one.
+               Anything that can follow one can follow the other. */
+            slot = ((uint16_t)next.history * 31u + (uint16_t)next.step_size * 17u)
+                   & (SEARCH_HASH - 1);
+            while(slots[slot] >= 0 &&
+                  (cands[slots[slot]].history != next.history ||
+                   cands[slots[slot]].step_size != next.step_size))
+                slot = (slot + 1) & (SEARCH_HASH - 1);
+
+            if(slots[slot] < 0) {
+                slots[slot] = num_cands;
+                cands[num_cands++] = next;
+            }
+            else if(next.cost < cands[slots[slot]].cost)
+                cands[slots[slot]] = next;
+        }
+    }
+
+    return num_cands;
+}
+
+/* Writes (samples + 1) / 2 bytes to outbuffer. The AICA plays the low nibble of
+   each byte first. */
+void pcm2adpcm(uint8_t *outbuffer, const int16_t *buffer, size_t bytes, double freq) {
+    errors_t errors_a[SEARCH_PATHS] = { { 0 } }, errors_b[SEARCH_PATHS];
+    errors_t *errors = errors_a, *new_errors = errors_b, *tmp;
+    float filter[FILTER_ORDER] = { 0 };
+    path_t paths[SEARCH_PATHS], cands[SEARCH_CANDS];
+    trace_row_t *trace;
+    size_t num_samples = bytes / 2; /* Divide by 2 to get the number of 16-bit samples */
+    size_t total = (num_samples + 1) & ~(size_t)1;
+    size_t i, start = 0;    /* First sample not written yet */
+    int j, count = 1;
+
+    if(!num_samples)
+        return;
+
+    trace = malloc(SEARCH_WINDOW * sizeof(*trace));
+    if(!trace) {
+        fprintf(stderr, "pcm2adpcm: Memory allocation failed.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    memset(outbuffer, 0, total / 2);
+
+    /* The AICA starts every sound with these values */
+    memset(paths, 0, sizeof(paths));
+    paths[0].step_size = 127;
+
+    for(i = 0; i < total; i++) {
+        /* If the number of samples is odd, repeat the last one to fill the byte */
+        int sample = buffer[i < num_samples ? i : num_samples - 1];
+        size_t used = i + 1 - start;
+        int num_cands;
+
+        if(noise_shape > 0 && i % FILTER_BLOCK == 0)
+            hearing_filter(buffer, num_samples, i, freq, filter);
+
+        num_cands = extend_paths(paths, errors, count, filter, sample, cands);
+        count = num_cands < SEARCH_PATHS ? num_cands : SEARCH_PATHS;
+        select_best(cands, num_cands, count);
+        memcpy(paths, cands, count * sizeof(path_t));
+
+        for(j = 0; j < count; j++) {
+            trace[used - 1][j].parent = paths[j].parent;
+            trace[used - 1][j].nibble = paths[j].nibble;
+            new_errors[j][0] = paths[j].error;
+            memcpy(new_errors[j] + 1, errors[paths[j].parent],
+                   sizeof(errors_t) - sizeof(float));
+        }
+
+        tmp = errors;
+        errors = new_errors;
+        new_errors = tmp;
+
+        if(i + 1 == total || used == SEARCH_WINDOW) {
+            /* Write the best path. If this is not the end, only write the older
+               half, because the newer half can still change. */
+            size_t done = i + 1 == total ? used : used / 2;
+            uint8_t origin[SEARCH_PATHS];
+            size_t k;
+            int best = 0, kept = 0;
+
+            for(j = 0; j < count; j++) {
+                origin[j] = j;
+                if(paths[j].cost < paths[best].cost)
+                    best = j;
+            }
+
+            /* Find where each path was at the last sample to write */
+            for(k = used; k-- > done; )
+                for(j = 0; j < count; j++)
+                    origin[j] = trace[k][origin[j]].parent;
+
+            for(j = origin[best], k = done; k-- > 0; j = trace[k][j].parent) {
+                size_t pos = start + k;
+                outbuffer[pos / 2] |= trace[k][j].nibble << ((pos & 1) * 4);
+            }
+
+            /* Drop the paths that don't match what was written */
+            for(j = 0; j < count; j++) {
+                if(origin[j] == origin[best]) {
+                    paths[kept] = paths[j];
+                    memmove(errors[kept], errors[j], sizeof(errors_t));
+                    trace[used - 1][kept++] = trace[used - 1][j];
+                }
+            }
+            count = kept;
+
+            memmove(trace, trace + done, (used - done) * sizeof(*trace));
+            start += done;
+        }
+    }
+
+    free(trace);
 }
 
 void deinterleave(void *buffer, size_t bytes) {
@@ -171,13 +508,15 @@ void deinterleave_adpcm(void *buffer, size_t bytes) {
     }
     right = left + bytes / 2;
 
+    /* Each input byte has a left sample (high nibble) and a right sample (low
+       nibble). In the output, the earlier sample goes in the low nibble. */
     for(i = 0; i < bytes; i++) {
-        if(i % 2 == 0) { /* Set high nibble */
-            left[i / 2] = (buf[i] & 0xF0);
-            right[i / 2] = (buf[i] & 0x0F) << 4;
-        } else { /* Set low nibble to complete the byte */
-            left[i / 2] |= ((buf[i] >> 4) & 0x0F);
-            right[i / 2] |= (buf[i] & 0x0F);
+        if(i % 2 == 0) { /* Set low nibble */
+            left[i / 2] = (buf[i] >> 4) & 0x0F;
+            right[i / 2] = buf[i] & 0x0F;
+        } else { /* Set high nibble to complete the byte */
+            left[i / 2] |= buf[i] & 0xF0;
+            right[i / 2] |= (buf[i] & 0x0F) << 4;
         }
     }
 
@@ -302,7 +641,7 @@ int straight_copy(FILE *in, const char *outfile) {
 
     fseek(in, 0, SEEK_END);
     filesize = ftell(in);
-    rewind(in);  
+    rewind(in);
 
     buffer = malloc(filesize);
     if(!buffer) {
@@ -377,8 +716,8 @@ int wav2adpcm(const char *infile, const char *outfile) {
     }
 
     pcmsize = wavhdr_chunk.datasize;
-    /* round size up to next multiple of 4 before division */
-    adpcmsize = ((pcmsize + 3) & ~3) / 4;
+    /* Two samples per byte. Each channel is rounded up to a whole byte. */
+    adpcmsize = (pcmsize / (2 * wavhdr.channels) + 1) / 2 * wavhdr.channels;
 
     pcmbuf = malloc(pcmsize);
     adpcmbuf = malloc(adpcmsize);
@@ -396,14 +735,17 @@ int wav2adpcm(const char *infile, const char *outfile) {
     fclose(in);
     in = NULL;
 
+    /* Ignore an incomplete sample at the end */
+    pcmsize -= pcmsize % (2 * wavhdr.channels);
+
     if(wavhdr.channels == 1)
-        pcm2adpcm(adpcmbuf, pcmbuf, pcmsize);
+        pcm2adpcm(adpcmbuf, pcmbuf, pcmsize, wavhdr.freq);
     else {
         /* For stereo we just deinterleave the input and store the
            left and right channel of the ADPCM data separately. */
         deinterleave(pcmbuf, pcmsize);
-        pcm2adpcm(adpcmbuf, pcmbuf, pcmsize / 2);
-        pcm2adpcm(adpcmbuf + adpcmsize / 2, pcmbuf + pcmsize / 4,  pcmsize / 2);
+        pcm2adpcm(adpcmbuf, pcmbuf, pcmsize / 2, wavhdr.freq);
+        pcm2adpcm(adpcmbuf + adpcmsize / 2, pcmbuf + pcmsize / 4, pcmsize / 2, wavhdr.freq);
 
         if(interleaved)
             interleave_adpcm(adpcmbuf, adpcmsize);
@@ -432,7 +774,7 @@ int wav2adpcm(const char *infile, const char *outfile) {
         wavhdr.block_align = (wavhdr.channels * wavhdr.bits_per_sample) / 8;
         wavhdr.byte_per_sec = (wavhdr.freq * wavhdr.channels * wavhdr.bits_per_sample) / 8;
         wavhdr.totalsize = adpcmsize + sizeof(wavhdr) + sizeof(wavhdr_chunk) - 8;
-        
+
         memcpy(wavhdr_chunk.hdr3, "data", 4);
         wavhdr_chunk.datasize = adpcmsize;
 
@@ -573,7 +915,7 @@ void usage() {
            "Copyright (C) 2002 BERO\n"
            "Copyright (C) 2024 Andress Barajas\n"
            "Copyright (C) 2024 SKMP\n\n"
-           
+
            "Usage:\n"
            "    wav2adpcm -t <infile.wav> <outfile.wav>       (To ADPCM)\n"
            "    wav2adpcm -i -t <infile.wav> <outfile.wav>    (To ADPCM with interleaved data)\n"
@@ -586,6 +928,8 @@ void usage() {
            "    -f    Convert AICA ADPCM back to 16-bit WAV.\n"
            "    -i    Optional parameter to output interleaved adpcm data (use with -t).\n"
            "    -n    Optional parameter to output headerless pcm/adpcm data (use with -t or -f).\n"
+           "    -s N  Optional parameter to hide the encoding noise behind the sound (use with -t).\n"
+           "          N is a number from 0 (off) to 1 (strongest). The default is 0.25.\n"
            "    -h    Prints this usage information.\n"
            "\n"
            "Note:\n"
@@ -622,6 +966,18 @@ int main(int argc, char **argv) {
                 return -1;
             }
             interleaved = 1;
+        }
+        else if(!t_flag_pos && !strcmp(argv[i], "-s")) {
+            char *end = NULL;
+
+            if(i + 1 < argc)
+                noise_shape = strtod(argv[++i], &end);
+
+            if(!end || end == argv[i] || *end || !(noise_shape >= 0 && noise_shape <= 1)) {
+                fprintf(stderr, "-s flag needs a number from 0 to 1\n");
+                usage();
+                return -1;
+            }
         }
         else if(!strcmp(argv[i], "-t") || !strcmp(argv[i], "-f")) {
             if(t_flag_pos) {
