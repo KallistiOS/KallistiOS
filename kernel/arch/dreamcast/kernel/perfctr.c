@@ -25,8 +25,14 @@
 /* PMCR count type field position */
 #define PMCR_PMCLK_SHIFT 8
 
-/* 5ns per count in 1 cycle = 1 count mode(PMCR_COUNT_CPU_CYCLES) */
+/* CPU clock rate; the peripheral clock is a quarter of it. */
+#define CPU_CLOCK         (TIMER_PCK * 4)
+
+/* Nanoseconds per CPU cycle (~5.0125): the whole part, and the fraction scaled
+   by 2^22, the most that fits in 64 bits with a 48-bit cycle count. */
 #define NS_PER_CYCLE      5
+#define NS_FRAC_SHIFT     22
+#define NS_FRAC (((1000000000ull % CPU_CLOCK) << NS_FRAC_SHIFT) / CPU_CLOCK)
 
 /* Get a counter's current configuration. */
 bool perf_cntr_config(perf_cntr_t counter,
@@ -107,9 +113,13 @@ void perf_cntr_timer_disable(void) {
 }
 
 uint64_t perf_cntr_timer_ns(void) {
+    uint64_t cycles;
+
     /* If timer is configured and is running, use perf counters. */
-    if(perf_cntr_timer_enabled())
-        return perf_cntr_count(PRFC0) * NS_PER_CYCLE;
+    if(perf_cntr_timer_enabled()) {
+        cycles = perf_cntr_count(PRFC0);
+        return cycles * NS_PER_CYCLE + ((cycles * NS_FRAC) >> NS_FRAC_SHIFT);
+    }
     else /* Otherwise fall-through to TMU2. */
         return timer_ns_gettime64();
 }

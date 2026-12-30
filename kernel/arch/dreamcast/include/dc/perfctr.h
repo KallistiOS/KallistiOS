@@ -64,8 +64,8 @@ typedef enum perf_cntr {
 typedef enum perf_cntr_clock {
     /** \brief CPU Cycles
 
-        Count CPU cycles. At 5 ns increments (for 200Mhz CPU clock), a 48-bit
-        cycle counter can run continuously for 16.33 days. 
+        Count CPU cycles. At ~5.0125 ns increments (for ~199.5MHz CPU clock), a
+        48-bit cycle counter can run continuously for 16.33 days.
     */
     PMCR_COUNT_CPU_CYCLES,
 
@@ -119,7 +119,7 @@ typedef enum perf_cntr_event {
     PMCR_INSTRUCTION_CACHE_FILL_MODE          = 0x21, /**< \brief Cycles */
     PMCR_OPERAND_CACHE_FILL_MODE              = 0x22, /**< \brief Cycles */
     /** \brief Cycles
-        For 200MHz CPU: 5ns per count in 1 cycle = 1 count mode.
+        For ~199.5MHz CPU: ~5.0125ns per count in 1 cycle = 1 count mode.
         Around 417.715ps per count (increments by 12) in CPU/bus ratio mode 
     */
     PMCR_ELAPSED_TIME_MODE                    = 0x23,
@@ -203,7 +203,7 @@ uint64_t perf_cntr_count(perf_cntr_t counter);
     \brief    High-resolution performance counter-based timer API
 
     This API allows for using the performance counters as high-resolution
-    general-purpose interval timer with 5ns ticks. It does this by configuring
+    general-purpose interval timer with ~5ns ticks. It does this by configuring
     \ref PRFC0 in \ref PMCR_ELAPSED_TIME_MODE.
 
     \note
