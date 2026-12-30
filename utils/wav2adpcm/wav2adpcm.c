@@ -140,6 +140,10 @@ void pcm2adpcm(uint8_t *outbuffer, int16_t *buffer, size_t bytes) {
         nibble ^= 1;
         ymz_step(adpcm_sample, &history, &step_size);
     }
+
+    /* If the number of samples is odd, the last byte is only half full */
+    if(nibble)
+        *outbuffer = buf_sample;
 }
 
 void deinterleave(void *buffer, size_t bytes) {
@@ -387,8 +391,8 @@ int wav2adpcm(const char *infile, const char *outfile) {
     }
 
     pcmsize = wavhdr_chunk.datasize;
-    /* round size up to next multiple of 4 before division */
-    adpcmsize = ((pcmsize + 3) & ~3) / 4;
+    /* Two samples per byte. Each channel is rounded up to a whole byte. */
+    adpcmsize = (pcmsize / (2 * wavhdr.channels) + 1) / 2 * wavhdr.channels;
 
     pcmbuf = malloc(pcmsize);
     adpcmbuf = malloc(adpcmsize);
@@ -405,6 +409,9 @@ int wav2adpcm(const char *infile, const char *outfile) {
     }
     fclose(in);
     in = NULL;
+
+    /* Ignore an incomplete sample at the end */
+    pcmsize -= pcmsize % (2 * wavhdr.channels);
 
     if(wavhdr.channels == 1)
         pcm2adpcm(adpcmbuf, pcmbuf, pcmsize);
