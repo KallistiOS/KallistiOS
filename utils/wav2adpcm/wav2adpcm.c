@@ -112,38 +112,192 @@ void adpcm2pcm(int16_t *outbuffer, uint8_t *buffer, size_t bytes) {
     }
 }
 
-void pcm2adpcm(uint8_t *outbuffer, int16_t *buffer, size_t bytes) {
-    long i;
-    int16_t step_size = 127;
-    int16_t history = 0;
-    uint8_t buf_sample = 0, nibble = 0;
-    uint32_t adpcm_sample;
-    size_t num_samples = bytes / 2; /* Divide by 2 to get the number of 16-bit samples */
+/* Encoder search.
 
-    for(i = 0;i < num_samples;i++) {
-        /* We remove a few bits_per_sample of accuracy to reduce some noise. */
-        int step = ((*buffer++) & -8) - history;
-        adpcm_sample = (abs(step) << 16) / (step_size << 14);
-        adpcm_sample = CLAMP(adpcm_sample, 0, 7);
-        if(step < 0)
-            adpcm_sample |= 8;
-        /* jn64 - Pack low nibble first to match adpcm2pcm() (and AICA behavior),
-           which decodes the low nibble of each byte before the high nibble. The
-           previous order wrote sample 0 into the high nibble, leaving a null low
-           nibble, so encode->decode was offset by one sample (a leading zero
-           sample, everything shifted, last sample dropped). Even samples go in
-           the low nibble, odd samples in the high nibble. */
-        if(!nibble)
-            buf_sample = adpcm_sample & 0x0F;
+   Each nibble also changes the step size, so the best nibble for this sample can
+   make the next samples worse. Instead of picking one nibble at a time, keep the
+   SEARCH_PATHS best encodings so far. For each sample, try a few nibbles on all
+   of them and keep the best ones again.
+
+   More paths are slower and barely help: 64 takes twice as long and is only
+   about 0.1 dB better. */
+#define SEARCH_PATHS    32
+#define SEARCH_REACH    2                   /* Nibbles to try above and below the nearest */
+#define SEARCH_CANDS    (SEARCH_PATHS * (2 * SEARCH_REACH + 1))
+#define SEARCH_WINDOW   8192                /* Samples to remember, must be even */
+#define SEARCH_HASH     1024                /* Must be a power of 2, > SEARCH_CANDS */
+
+/* One possible encoding of everything so far */
+typedef struct path {
+    double cost;        /* Total squared error, lower is better */
+    int16_t history;    /* Decoder state after the last nibble */
+    int16_t step_size;
+    uint8_t parent;     /* Index of the path that this one continues */
+    uint8_t nibble;
+} path_t;
+
+/* How a path got to a sample. Used to read its nibbles back. */
+typedef struct trace {
+    uint8_t parent;
+    uint8_t nibble;
+} trace_t;
+
+typedef trace_t trace_row_t[SEARCH_PATHS];
+
+/* Move the `keep` best paths to the front. They are not sorted. */
+static void select_best(path_t *paths, int count, int keep) {
+    int low = 0, high = count - 1;
+
+    while(low < high) {
+        double pivot = paths[(low + high) / 2].cost;
+        int i = low, j = high;
+
+        while(i <= j) {
+            while(paths[i].cost < pivot) i++;
+            while(paths[j].cost > pivot) j--;
+            if(i <= j) {
+                path_t tmp = paths[i];
+                paths[i++] = paths[j];
+                paths[j--] = tmp;
+            }
+        }
+
+        if(keep - 1 <= j)
+            high = j;
+        else if(keep - 1 >= i)
+            low = i;
         else
-            *outbuffer++ = buf_sample | (adpcm_sample << 4);
-        nibble ^= 1;
-        ymz_step(adpcm_sample, &history, &step_size);
+            break;
+    }
+}
+
+/* Add one sample to every path, in a few different ways. Returns how many new
+   paths that made. */
+static int extend_paths(const path_t *paths, int count, int sample, path_t *cands) {
+    int16_t slots[SEARCH_HASH];
+    int i, j, num_cands = 0;
+
+    memset(slots, -1, sizeof(slots));
+
+    for(i = 0; i < count; i++) {
+        int diff = sample - paths[i].history;
+        int sign = diff < 0 ? 8 : 0;
+        int nearest = CLAMP((abs(diff) << 2) / paths[i].step_size, 0, 7);
+        int first = CLAMP(nearest - SEARCH_REACH, 0, 7);
+        int last = CLAMP(nearest + SEARCH_REACH, 0, 7);
+
+        for(j = first; j <= last; j++) {
+            path_t next = paths[i];
+            uint32_t slot;
+            double error;
+
+            next.parent = i;
+            next.nibble = sign | j;
+            ymz_step(next.nibble, &next.history, &next.step_size);
+            error = sample - next.history;
+            next.cost += error * error;
+
+            /* If two paths end in the same decoder state, only keep the better one.
+               Anything that can follow one can follow the other. */
+            slot = ((uint16_t)next.history * 31u + (uint16_t)next.step_size * 17u)
+                   & (SEARCH_HASH - 1);
+            while(slots[slot] >= 0 &&
+                  (cands[slots[slot]].history != next.history ||
+                   cands[slots[slot]].step_size != next.step_size))
+                slot = (slot + 1) & (SEARCH_HASH - 1);
+
+            if(slots[slot] < 0) {
+                slots[slot] = num_cands;
+                cands[num_cands++] = next;
+            }
+            else if(next.cost < cands[slots[slot]].cost)
+                cands[slots[slot]] = next;
+        }
     }
 
-    /* If the number of samples is odd, the last byte is only half full */
-    if(nibble)
-        *outbuffer = buf_sample;
+    return num_cands;
+}
+
+/* Writes (samples + 1) / 2 bytes to outbuffer. The AICA plays the low nibble of
+   each byte first. */
+void pcm2adpcm(uint8_t *outbuffer, const int16_t *buffer, size_t bytes) {
+    path_t paths[SEARCH_PATHS], cands[SEARCH_CANDS];
+    trace_row_t *trace;
+    size_t num_samples = bytes / 2; /* Divide by 2 to get the number of 16-bit samples */
+    size_t total = (num_samples + 1) & ~(size_t)1;
+    size_t i, start = 0;    /* First sample not written yet */
+    int j, count = 1;
+
+    if(!num_samples)
+        return;
+
+    trace = malloc(SEARCH_WINDOW * sizeof(*trace));
+    if(!trace) {
+        fprintf(stderr, "pcm2adpcm: Memory allocation failed.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    memset(outbuffer, 0, total / 2);
+
+    /* The AICA starts every sound with these values */
+    memset(paths, 0, sizeof(paths));
+    paths[0].step_size = 127;
+
+    for(i = 0; i < total; i++) {
+        /* If the number of samples is odd, repeat the last one to fill the byte */
+        int sample = buffer[i < num_samples ? i : num_samples - 1];
+        size_t used = i + 1 - start;
+        int num_cands;
+
+        num_cands = extend_paths(paths, count, sample, cands);
+        count = num_cands < SEARCH_PATHS ? num_cands : SEARCH_PATHS;
+        select_best(cands, num_cands, count);
+        memcpy(paths, cands, count * sizeof(path_t));
+
+        for(j = 0; j < count; j++) {
+            trace[used - 1][j].parent = paths[j].parent;
+            trace[used - 1][j].nibble = paths[j].nibble;
+        }
+
+        if(i + 1 == total || used == SEARCH_WINDOW) {
+            /* Write the best path. If this is not the end, only write the older
+               half, because the newer half can still change. */
+            size_t done = i + 1 == total ? used : used / 2;
+            uint8_t origin[SEARCH_PATHS];
+            size_t k;
+            int best = 0, kept = 0;
+
+            for(j = 0; j < count; j++) {
+                origin[j] = j;
+                if(paths[j].cost < paths[best].cost)
+                    best = j;
+            }
+
+            /* Find where each path was at the last sample to write */
+            for(k = used; k-- > done; )
+                for(j = 0; j < count; j++)
+                    origin[j] = trace[k][origin[j]].parent;
+
+            for(j = origin[best], k = done; k-- > 0; j = trace[k][j].parent) {
+                size_t pos = start + k;
+                outbuffer[pos / 2] |= trace[k][j].nibble << ((pos & 1) * 4);
+            }
+
+            /* Drop the paths that don't match what was written */
+            for(j = 0; j < count; j++) {
+                if(origin[j] == origin[best]) {
+                    paths[kept] = paths[j];
+                    trace[used - 1][kept++] = trace[used - 1][j];
+                }
+            }
+            count = kept;
+
+            memmove(trace, trace + done, (used - done) * sizeof(*trace));
+            start += done;
+        }
+    }
+
+    free(trace);
 }
 
 void deinterleave(void *buffer, size_t bytes) {
