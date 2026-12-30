@@ -2,13 +2,16 @@
     aica adpcm <-> wave converter;
 
     Copyright (C) 2002 BERO <bero@geocities.co.jp>
-    Copyright (C) 2024 Andress Barajas
+    Copyright (C) 2024, 2026 Andress Barajas
     Copyright (C) 2024 Stefanos Kornilios Mitsis Poiitidis
 
     AICA adpcm seems same as YMZ280B adpcm. The only difference
     between YMZ280B and AICA adpcm is that the nibbles are swapped.
 
-    The encode and decode algorithms for AICA adpcm - 2019 by superctr.
+    The original encode and decode algorithm for AICA adpcm - 2019 by superctr.
+    Made two changes so it decodes exactly how a Dreamcast does: the step size
+    is rounded differently (see ymz_step), and history is no longer scaled by
+    254 / 256 on every sample.
 
     This code is for little endian machine.
 
@@ -69,9 +72,15 @@ static inline int16_t ymz_step(uint8_t step, int16_t *history, int16_t *step_siz
 
     int sign = step & 8;
     int delta = step & 7;
-    int diff = ((1 + (delta << 1)) * *step_size) >> 3;
+    int diff = *step_size >> 3;
     int newval = *history;
     int nstep = (step_table[delta] * *step_size) >> 8;
+
+    /* Don't turn this into one multiply and shift. The AICA rounds each part down
+       on its own, and rounding once at the end gives different samples. */
+    if(delta & 1) diff += *step_size >> 2;
+    if(delta & 2) diff += *step_size >> 1;
+    if(delta & 4) diff += *step_size;
 
     /* Only found in the official AICA encoder
        but it's possible all chips (including ADPCM-B) does this. */
@@ -99,7 +108,6 @@ void adpcm2pcm(int16_t *outbuffer, uint8_t *buffer, size_t bytes) {
         if(!nibble)
             buffer++;
         nibble ^= 4;
-        history = history * 254 / 256; // High pass
         *outbuffer++ = ymz_step(step, &history, &step_size);
     }
 }
@@ -171,13 +179,15 @@ void deinterleave_adpcm(void *buffer, size_t bytes) {
     }
     right = left + bytes / 2;
 
+    /* Each input byte has a left sample (high nibble) and a right sample (low
+       nibble). In the output, the earlier sample goes in the low nibble. */
     for(i = 0; i < bytes; i++) {
-        if(i % 2 == 0) { /* Set high nibble */
-            left[i / 2] = (buf[i] & 0xF0);
-            right[i / 2] = (buf[i] & 0x0F) << 4;
-        } else { /* Set low nibble to complete the byte */
-            left[i / 2] |= ((buf[i] >> 4) & 0x0F);
-            right[i / 2] |= (buf[i] & 0x0F);
+        if(i % 2 == 0) { /* Set low nibble */
+            left[i / 2] = (buf[i] >> 4) & 0x0F;
+            right[i / 2] = buf[i] & 0x0F;
+        } else { /* Set high nibble to complete the byte */
+            left[i / 2] |= buf[i] & 0xF0;
+            right[i / 2] |= (buf[i] & 0x0F) << 4;
         }
     }
 
