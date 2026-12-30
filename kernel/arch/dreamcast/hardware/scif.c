@@ -202,9 +202,9 @@ int scif_init(void) {
     unsigned char scbrr2 = 0;
     unsigned short scsmr2 = 0;
 
-    /*  If dcload-serial is active, then do nothing here, or we'll
-        screw that up. */
-    if(dcload_type == DCLOAD_TYPE_SER)
+    /*  If dcload-serial or SCIF W5500 is active, then do nothing here
+        or we'll screw that up. */
+    if(dcload_type != DCLOAD_TYPE_NONE)
         return 0;
 
     /* Disable interrupts, transmit/receive,
