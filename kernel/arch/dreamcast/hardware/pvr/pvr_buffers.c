@@ -30,23 +30,40 @@
 
 #define LIST_ENABLED(i) (pvr_state.lists_enabled & BIT(i))
 
+/* Control word flags of group g's region array entries. */
+static uint32_t pvr_group_flags(int g) {
+    uint32_t flags = 0;
+
+    if(pvr_state.group_presort & BIT(g))
+        flags |= PVR_RA_PRESORT;
+
+    /* Every group after the first keeps the depth and colour of the tile, and
+       every group before the last keeps the tile on chip. */
+    if(g > 0)
+        flags |= PVR_RA_ZKEEP;
+
+    if(g < pvr_state.group_count - 1)
+        flags |= PVR_RA_NO_WRITEOUT;
+
+    return flags;
+}
+
 /* What a tile matrix's contents depend on, apart from the buffer layout. */
 static uint32_t pvr_tile_matrix_key(void) {
-    return pvr_state.presort;
+    return pvr_state.group_presort;
 }
 
 /* Fill Tile Matrix buffers. This function takes a base address and sets up
    the rendering structures there. Each tile of the screen (32x32) receives
-   a small buffer space. */
+   a small buffer space, once per list group. */
 static void pvr_init_tile_matrix(int which) {
     volatile pvr_ta_buffers_t   *buf;
-    int     x, y, i, tn;
+    int     x, y, g, i, tn;
     uint32_t      *vr;  /* Note: We're working in 4-byte pointer maths in this function */
-    volatile int    *opb_sizes;
+    uint32_t      opb;
 
     vr = (uint32_t *)PVR_RAM_BASE;
     buf = pvr_state.ta_buffers + which;
-    opb_sizes = pvr_state.opb_size;
 
     /*
         FIXME? Is this header necessary? If we're moving the tilematrix
@@ -82,27 +99,36 @@ static void pvr_init_tile_matrix(int which) {
         the first half of VRAM and the rest in the second half (see
         pvr_allocate_buffers).
 
-        This is the tile matrix setup.
+        This is the tile matrix setup. A tile has one entry per list group,
+        in group order. Each group has its own first object pointer blocks,
+        one group after the other, each list's blocks after the previous
+        list's.
     */
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
             tn = (pvr_state.tw * y) + x;
 
-            /* Control word */
-            vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x)
-                    | (pvr_state.presort ? PVR_RA_PRESORT : 0);
+            for(g = 0; g < pvr_state.group_count; g++) {
+                /* Control word */
+                vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x) | pvr_group_flags(g);
 
-            /* Opaque poly, opaque volume mod, translucent poly,
-               translucent volume mod and punch-thru poly buffers */
-            for(i = 0; i < PVR_OPB_COUNT; i++) {
-                if(LIST_ENABLED(i))
-                    vr[1 + i] = buf->opb_addresses[i] + (opb_sizes[i] * tn);
-                else
-                    vr[1 + i] = PVR_RA_LIST_EMPTY;
+                /* Opaque poly, opaque volume mod, translucent poly,
+                   translucent volume mod and punch-thru poly buffers */
+                opb = buf->opb + pvr_state.group_opb[g];
+
+                for(i = 0; i < PVR_OPB_COUNT; i++) {
+                    if(pvr_state.group_lists[g] & BIT(i)) {
+                        vr[1 + i] = opb + (pvr_state.group_bin_size[g][i] * tn);
+                        opb += pvr_state.group_bin_size[g][i] * pvr_state.tw * pvr_state.th;
+                    }
+                    else {
+                        vr[1 + i] = PVR_RA_LIST_EMPTY;
+                    }
+                }
+
+                vr += PVR_RA_ENTRY_WORDS;
             }
-
-            vr += PVR_RA_ENTRY_WORDS;
         }
     }
 
@@ -123,16 +149,17 @@ void pvr_init_tile_matrices(void) {
 static void pvr_write_tile_matrix_flags(int which) {
     volatile pvr_ta_buffers_t *buf = pvr_state.ta_buffers + which;
     uint32_t *vr;
-    int x, y;
+    int x, y, g;
 
     /* Skip the dummy entry */
     vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(buf->tile_matrix) + PVR_RA_ENTRY_WORDS;
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
-            vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x)
-                    | (pvr_state.presort ? PVR_RA_PRESORT : 0);
-            vr += PVR_RA_ENTRY_WORDS;
+            for(g = 0; g < pvr_state.group_count; g++) {
+                vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x) | pvr_group_flags(g);
+                vr += PVR_RA_ENTRY_WORDS;
+            }
         }
     }
 
@@ -150,7 +177,7 @@ void pvr_set_presort_mode(bool presort) {
     if(__predict_false(!pvr_state.vbuf_doublebuf))
         pvr_wait_render_done();
 
-    pvr_state.presort = presort;
+    pvr_state.group_presort = presort ? GENMASK(pvr_state.group_count - 1, 0) : 0;
     pvr_write_tile_matrix_flags(pvr_state.ta_target);
 }
 
@@ -314,7 +341,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
 
         /* Tile Matrix */
         buf->tile_matrix = outaddr;
-        buf->tile_matrix_size = WORDS_TO_BYTES(PVR_RA_ENTRY_WORDS * (1 + pvr_state.tw * pvr_state.th));
+        buf->tile_matrix_size = WORDS_TO_BYTES(PVR_RA_ENTRY_WORDS * (1 + pvr_state.tw * pvr_state.th * pvr_state.group_count));
         outaddr += buf->tile_matrix_size;
 
         /* N-byte align */

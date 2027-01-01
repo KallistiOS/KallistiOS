@@ -74,10 +74,10 @@ int pvr_init(const pvr_init_params_t *params) {
 
     pvr_state.vbuf_doublebuf = !params->vbuf_doublebuf_disabled;
 
-    pvr_state.presort = !!params->autosort_disabled;
-
-    /* One list group for now */
+    /* One list group for now, and the translucent sort mode of each */
     pvr_state.group_count = 1;
+    pvr_state.group_presort = params->autosort_disabled ?
+                             GENMASK(pvr_state.group_count - 1, 0) : 0;
 
     /* Everything's clear, do the initial buffer pointer setup */
     pvr_allocate_buffers(params);

@@ -123,7 +123,7 @@ typedef struct {
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
     uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets of the largest list group */
-    uint32_t  tile_matrix_key;                /* Settings (presort mode) the tile matrix was written with */
+    uint32_t  tile_matrix_key;                /* Settings (group presort mask) the tile matrix was written with */
 } pvr_ta_buffers_t;
 
 // DMA buffers structure: we have two sets of these
@@ -168,11 +168,11 @@ typedef struct {
 
     // List continuation state
     int       group_count;               // List groups per scene (>= 1)
+    uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
     uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
     uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group
     uint32_t  group_opb[PVR_MAX_LIST_GROUPS];        // Offset of each group's first OPBs from the OPB area
     uint32_t  group_bin_size[PVR_MAX_LIST_GROUPS][PVR_OPB_COUNT]; // Bin size of each list in each group, in bytes
-    bool      presort;                  // True if translucent lists are presorted
 
     semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture)
     int     ta_checked_ready;           // >0 if the TA has been checked to be ready for the new scene
@@ -278,7 +278,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params);
 void pvr_init_tile_matrices(void);
 
 /* Rewrite a TA buffer's tile matrix if it doesn't match the current settings
-   (presort mode). */
+   (sort mode of each group). */
 void pvr_sync_tile_matrix(int which);
 
 /* The region array (RA), called the tile matrix in KOS: a zero header of
@@ -286,13 +286,17 @@ void pvr_sync_tile_matrix(int which);
    tiles. Each entry is six words: a control word and the addresses of the
    tile's first object pointer block for the OP, OP modifier, TR, TR
    modifier and PT lists, in that order. A list address with bit 31 set
-   (PVR_RA_LIST_EMPTY) means an empty list. */
+   (PVR_RA_LIST_EMPTY) means an empty list.
+
+   A tile can have several entries, one after the other: the PVR renders the
+   tile once for each. KOS writes one per list group. */
 
 #define PVR_TILE_MATRIX_HEADER_SIZE 0x48
 
 #define PVR_RA_ENTRY_WORDS  6           /* Words per region array entry */
 
 #define PVR_RA_LAST         BIT(31)     /* Last entry of the array */
+#define PVR_RA_ZKEEP        BIT(30)     /* Keep depth (and colour) from the previous entry */
 #define PVR_RA_PRESORT      BIT(29)     /* Presort the TR list of this entry */
 #define PVR_RA_NO_WRITEOUT  BIT(28)     /* Don't write the tile out after this entry.
                                            On a tile's last entry the tile is
