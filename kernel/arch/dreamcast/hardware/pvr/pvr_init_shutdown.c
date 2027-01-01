@@ -76,6 +76,9 @@ int pvr_init(const pvr_init_params_t *params) {
 
     pvr_state.presort = !!params->autosort_disabled;
 
+    /* One list group for now */
+    pvr_state.group_count = 1;
+
     /* Everything's clear, do the initial buffer pointer setup */
     pvr_allocate_buffers(params);
 

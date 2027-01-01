@@ -122,7 +122,7 @@ typedef struct {
     uint32_t  opb_addresses[PVR_OPB_COUNT];        /* Object pointer buffers (of each type) */
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
-    uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets */
+    uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets of the largest list group */
     uint32_t  tile_matrix_key;                /* Settings (presort mode) the tile matrix was written with */
 } pvr_ta_buffers_t;
 
@@ -166,6 +166,12 @@ typedef struct {
     uint32_t  lists_to_dma;             // (1 << idx) for each list the running vertex DMA has yet to send (DMA mode only)
     int       dma_target;               // RAM buffer the running vertex DMA sends from
 
+    // List continuation state
+    int       group_count;               // List groups per scene (>= 1)
+    uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
+    uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group
+    uint32_t  group_opb[PVR_MAX_LIST_GROUPS];        // Offset of each group's first OPBs from the OPB area
+    uint32_t  group_bin_size[PVR_MAX_LIST_GROUPS][PVR_OPB_COUNT]; // Bin size of each list in each group, in bytes
     bool      presort;                  // True if translucent lists are presorted
 
     semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture)

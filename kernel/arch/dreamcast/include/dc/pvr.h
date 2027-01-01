@@ -727,6 +727,11 @@ typedef struct {
 
 } pvr_init_params_t;
 
+/** \brief   Maximum number of list groups in a scene.
+    \ingroup pvr_init
+*/
+#define PVR_MAX_LIST_GROUPS 32
+
 /** \brief   PVR initialization structure defaults
     \ingroup pvr_init
 
