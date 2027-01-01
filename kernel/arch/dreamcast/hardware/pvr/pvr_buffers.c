@@ -38,16 +38,10 @@ static void pvr_init_tile_matrix(int which, bool presort) {
     int     x, y, tn;
     uint32_t      *vr;  /* Note: We're working in 4-byte pointer maths in this function */
     volatile int    *opb_sizes;
-    //uint32_t      matbase, opbbase;
 
     vr = (uint32_t *)PVR_RAM_BASE;
     buf = pvr_state.ta_buffers + which;
     opb_sizes = pvr_state.opb_size;
-
-#if 0
-    matbase = buf->tile_matrix;
-    opbbase = buf->opb;
-#endif
 
     /*
         FIXME? Is this header necessary? If we're moving the tilematrix
@@ -68,16 +62,6 @@ static void pvr_init_tile_matrix(int which, bool presort) {
     vr[4] = PVR_RA_LIST_EMPTY;
     vr[5] = PVR_RA_LIST_EMPTY;
     vr += PVR_RA_ENTRY_WORDS;
-
-    /* Now the main tile matrix */
-#if 0
-    dbglog(DBG_KDEBUG, "  Using poly buffers %08lx/%08lx/%08lx/%08lx/%08lx\r\n",
-           buf->opb_type[0],
-           buf->opb_type[1],
-           buf->opb_type[2],
-           buf->opb_type[3],
-           buf->opb_type[4]);
-#endif  /* !NDEBUG */
 
     /*
         This sets up the addresses for each list, for each tile in the
@@ -215,11 +199,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
        the TA needs more than one. To make it grow "up" instead (increasing addresses),
        we set 0 as the default value.
      */
-#if 0
-    pvr_state.list_reg_mask = BIT(20);
-#else
     pvr_state.list_reg_mask = 0;
-#endif
 
     for(i = 0; i < PVR_OPB_COUNT; i++) {
         pvr_state.opb_size[i] = WORDS_TO_BYTES(params->opb_sizes[i]);   /* in bytes */
