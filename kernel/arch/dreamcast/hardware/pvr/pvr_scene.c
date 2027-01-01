@@ -136,6 +136,7 @@ void pvr_scene_begin(void) {
     if(pvr_state.dma_mode) {
         for(i = 0; i < PVR_OPB_COUNT; i++) {
             pvr_state.dma_buffers[pvr_state.ram_target].ptr[i] = 0;
+            pvr_state.dma_sent[i] = 0;
         }
 
         pvr_sync_stats(PVR_SYNC_BUFSTART);
@@ -317,8 +318,8 @@ static void pvr_group_close(void) {
 
         if(pvr_list_uses_dma(i)) {
             /* Make sure there's at least one primitive in it */
-            if(b->ptr[i] == 0) {
-                pvr_blank_polyhdr_buf(i, (pvr_poly_hdr_t *)b->base[i]);
+            if(b->ptr[i] == pvr_state.dma_sent[i]) {
+                pvr_blank_polyhdr_buf(i, (pvr_poly_hdr_t *)(b->base[i] + b->ptr[i]));
                 b->ptr[i] += 32;
             }
 

@@ -162,6 +162,9 @@ typedef struct {
     uint32_t  lists_transferred;        // (1 << idx) for each list which has completely transferred to the TA
     uint32_t  lists_to_dma;             // (1 << idx) for each list the running vertex DMA has yet to send (DMA mode only)
     int       dma_target;               // RAM buffer the running vertex DMA sends from
+    uint32_t  dma_sent[PVR_OPB_COUNT];  // How much of each list's RAM buffer (the one being filled) the vertex DMA was given
+    uint32_t  dma_start[PVR_OPB_COUNT]; // Part of each list's RAM buffer the running vertex DMA sends
+    uint32_t  dma_end[PVR_OPB_COUNT];
     uint8_t   lists_done[PVR_OPB_COUNT];// Done interrupts received for each list in this scene (one per group)
 
     // List continuation state

@@ -42,7 +42,9 @@ static void dma_next_list(void *thread) {
         pvr_state.lists_to_dma &= ~BIT(i);
 
         // Start the DMA transfer, chaining to ourselves.
-        pvr_dma_load_ta(b->base[i], b->ptr[i], 0, dma_next_list, thread);
+        pvr_dma_load_ta(b->base[i] + pvr_state.dma_start[i],
+                        pvr_state.dma_end[i] - pvr_state.dma_start[i], 0,
+                        dma_next_list, thread);
         return;
     }
 
@@ -54,10 +56,22 @@ static void dma_next_list(void *thread) {
 }
 
 void pvr_start_dma(uint32_t lists) {
+    volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
+    unsigned int i;
+
     sem_wait((semaphore_t *)&pvr_state.dma_lock);
 
     pvr_state.dma_target = pvr_state.ram_target;
     pvr_state.lists_to_dma = lists;
+
+    // The part of each buffer written since the DMA before.
+    for(i = 0; i < PVR_OPB_COUNT; i++) {
+        if(lists & BIT(i)) {
+            pvr_state.dma_start[i] = pvr_state.dma_sent[i];
+            pvr_state.dma_end[i] = b->ptr[i];
+            pvr_state.dma_sent[i] = b->ptr[i];
+        }
+    }
 
     // Begin DMAing the first list.
     dma_next_list(thd_get_current());
