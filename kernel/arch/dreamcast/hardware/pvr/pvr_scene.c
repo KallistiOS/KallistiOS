@@ -298,12 +298,14 @@ int pvr_list_flush(pvr_list_t list) {
     return -1;
 }
 
-/* Close the current list group. A list of the group that is collected in RAM
-   (vertex DMA) is ended there, with a blank header if it got nothing, and
-   sent by DMA; any other one is submitted blank, unless the scene submitted
-   it. Each list of the group then raises its done interrupt. Nothing here
-   waits for the DMA. */
-static void pvr_group_close(void) {
+/* Close the current list group, the only one of a scene without list
+   continuation. A list of the group that is collected in RAM (vertex DMA) is
+   ended there, with a blank header if it got nothing, and sent by DMA; any
+   other one is submitted blank, unless the scene submitted it. Each list of
+   the group then raises its done interrupt. If `next` isn't 0, the TA moves
+   on to list group `next` after those. Nothing here waits for the DMA or the
+   TA. */
+static void pvr_group_close(int next) {
     volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
     uint32_t lists = 0;
     int i;
@@ -347,8 +349,8 @@ static void pvr_group_close(void) {
     if(pvr_state.dma_mode && !pvr_state.group_cur)
         pvr_sync_stats(PVR_SYNC_REGSTART);
 
-    if(lists)
-        pvr_start_dma(lists);
+    if(lists || next)
+        pvr_group_send(lists, next);
 }
 
 /* Call this after you have finished submitting all data for a frame; once
@@ -364,7 +366,8 @@ int pvr_scene_finish(void) {
         pvr_sync_stats(PVR_SYNC_BUFDONE);
     }
 
-    pvr_group_close();
+    /* Close the last group. */
+    pvr_group_close(0);
 
     if(pvr_state.dma_mode) {
         // Flip buffers.

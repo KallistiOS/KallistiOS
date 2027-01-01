@@ -170,6 +170,8 @@ typedef struct {
     // List continuation state
     int       group_count;               // List groups per scene (>= 1)
     int       group_cur;                 // Group being submitted
+    int       group_next;                // Group the TA moves on to after the one being sent, or 0 after a scene's last
+    int       group_fed;                 // >0 once the TA has been given every list of the group being sent
     uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
     uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
     uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group
@@ -177,7 +179,7 @@ typedef struct {
     uint32_t  group_bin_size[PVR_MAX_LIST_GROUPS][PVR_OPB_COUNT]; // Bin size of each list in each group, in bytes
     uint8_t   lists_done_target[PVR_OPB_COUNT];      // Done interrupts expected per scene for each list (groups using it)
 
-    semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture)
+    semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture), or a list group being sent
     int     ta_checked_ready;           // >0 if the TA has been checked to be ready for the new scene
     int     ta_busy;                    // >0 if a scene is ongoing and the TA hasn't signaled completion
     int     render_busy;                // >0 if a render is in progress
@@ -277,6 +279,17 @@ typedef struct pvr_bkg_poly {
 /* Initialize buffers for TA/ISP/TSP usage */
 void pvr_allocate_buffers(const pvr_init_params_t *params);
 
+/* Done interrupts list `list` raises up to the end of group `group`: one
+   per group from 0 to `group` that has the list. */
+static inline int pvr_lists_done_by(int group, int list) {
+    int g, n = 0;
+
+    for(g = 0; g <= group; g++)
+        n += !!(pvr_state.group_lists[g] & BIT(list));
+
+    return n;
+}
+
 /* Fill the tile matrices (after it's initialized) */
 void pvr_init_tile_matrices(void);
 
@@ -354,8 +367,12 @@ void pvr_blank_polyhdr_buf(int type, pvr_poly_hdr_t * buf);
 void pvr_int_handler(uint32_t code, void *data);
 void pvr_vblank_handler(uint32_t code, void *data);
 
-/* Send the scene's lists that were collected in its RAM buffers (`lists`) to
-   the TA by DMA, in list order. Returns once the first DMA has started. */
-void pvr_start_dma(uint32_t lists);
+/* Give the TA the current list group's lists that were collected in the
+   scene's RAM buffers (`lists`, sent by DMA in list order; none without
+   vertex DMA) and, if `next` isn't 0, move it on to list group `next` once
+   it has taken every list of the group. Returns once the first DMA has
+   started: the rest goes on from interrupts. A group or DMA started before
+   is waited for first. */
+void pvr_group_send(uint32_t lists, int next);
 
 #endif

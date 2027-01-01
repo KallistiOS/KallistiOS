@@ -13,6 +13,7 @@
 #include <kos/dbglog.h>
 #include <kos/genwait.h>
 #include <kos/regfield.h>
+#include <kos/thread.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -26,8 +27,42 @@
    rendering time.
 */
 
+/* The TA has been given every list of the group being sent. Once it has
+   taken them (their done interrupts), move it on to the next group, if there
+   is one, and free the channel for the next group or DMA. Called with
+   interrupts disabled. */
+static void pvr_group_advance(void) {
+    int next = pvr_state.group_next;
+    unsigned int i;
+
+    if(!pvr_state.group_fed)
+        return;
+
+    if(next) {
+        // Usually the done interrupts come before the DMA's, but the order
+        // isn't guaranteed.
+        for(i = 0; i < PVR_OPB_COUNT; i++) {
+            if((pvr_state.group_lists[next - 1] & BIT(i)) &&
+               pvr_state.lists_done[i] < pvr_lists_done_by(next - 1, i))
+                return;
+        }
+
+        pvr_ta_continue_group(next);
+    }
+    else {
+        // That was the scene's last group: its buffers are empty again.
+        pvr_state.dma_buffers[pvr_state.dma_target].ready = 0;
+    }
+
+    pvr_state.group_fed = 0;
+    sem_signal((semaphore_t *)&pvr_state.dma_lock);
+
+    if(irq_inside_int())
+        thd_schedule(true);
+}
+
 // Find the next list to DMA out, start the DMA and chain back to us upon
-// completion. If we have none left to do, free up the DMA channel.
+// completion. If we have none left to do, the TA has the whole group.
 static void dma_next_list(void *thread) {
     volatile pvr_dma_buffers_t *b;
     unsigned int i;
@@ -48,23 +83,23 @@ static void dma_next_list(void *thread) {
         return;
     }
 
-    // Unlock
-    sem_signal((semaphore_t *)&pvr_state.dma_lock);
-
-    // Buffers are now empty again
-    pvr_state.dma_buffers[pvr_state.dma_target].ready = 0;
+    pvr_state.group_fed = 1;
+    pvr_group_advance();
 }
 
-void pvr_start_dma(uint32_t lists) {
+void pvr_group_send(uint32_t lists, int next) {
     volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
     unsigned int i;
 
     sem_wait((semaphore_t *)&pvr_state.dma_lock);
 
+    irq_disable_scoped();
+
     pvr_state.dma_target = pvr_state.ram_target;
     pvr_state.lists_to_dma = lists;
+    pvr_state.group_next = next;
 
-    // The part of each buffer written since the DMA before.
+    // The part of each buffer written since the group before.
     for(i = 0; i < PVR_OPB_COUNT; i++) {
         if(lists & BIT(i)) {
             pvr_state.dma_start[i] = pvr_state.dma_sent[i];
@@ -82,10 +117,12 @@ void pvr_start_dma(uint32_t lists) {
    last of those, so that the render starts only once the whole scene is in.
    Counting (rather than resetting a mask at each group) also keeps a late
    interrupt from an earlier group from being mistaken for one of the next
-   group. */
+   group. The done interrupts of a group's lists let the next group go. */
 static inline void pvr_list_done(pvr_list_t list) {
     if(++pvr_state.lists_done[list] >= pvr_state.lists_done_target[list])
         pvr_state.lists_transferred |= BIT(list);
+
+    pvr_group_advance();
 }
 
 static void pvr_render_lists(void) {
