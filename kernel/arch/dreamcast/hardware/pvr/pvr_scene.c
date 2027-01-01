@@ -316,18 +316,19 @@ int pvr_scene_finish(void) {
             if(!(pvr_state.lists_enabled & BIT(i)))
                 continue;
 
-            /* If any lists weren't used in this scene, submit blank ones now */
-            if(!(pvr_state.lists_closed & BIT(i))) {
-                pvr_list_begin(i);
-                pvr_blank_polyhdr(i);
-                pvr_list_finish();
-            }
-
             /* We never associated an in-RAM DMA vertex buffer with the given
-               list type, because we're using hybrid rendering and submitted
-               that list type directly - skip it */
-            if(!b->base[i])
+               list type, because we're using hybrid rendering and submit
+               that list type directly. If it wasn't used in this scene,
+               submit a blank one now */
+            if(!pvr_list_uses_dma(i)) {
+                if(!(pvr_state.lists_closed & BIT(i))) {
+                    pvr_list_begin(i);
+                    pvr_blank_polyhdr(i);
+                    pvr_list_finish();
+                }
+
                 continue;
+            }
 
             // Make sure there's at least one primitive in each.
             if(b->ptr[i] == 0) {
