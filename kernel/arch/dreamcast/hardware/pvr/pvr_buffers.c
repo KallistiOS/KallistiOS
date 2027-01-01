@@ -30,6 +30,11 @@
 
 #define LIST_ENABLED(i) (pvr_state.lists_enabled & BIT(i))
 
+/* What a tile matrix's contents depend on, apart from the buffer layout. */
+static uint32_t pvr_tile_matrix_key(void) {
+    return pvr_state.presort;
+}
+
 /* Fill Tile Matrix buffers. This function takes a base address and sets up
    the rendering structures there. Each tile of the screen (32x32) receives
    a small buffer space. */
@@ -102,6 +107,8 @@ static void pvr_init_tile_matrix(int which) {
     }
 
     vr[-PVR_RA_ENTRY_WORDS] |= PVR_RA_LAST;
+
+    buf->tile_matrix_key = pvr_tile_matrix_key();
 }
 
 /* Fill all tile matrices */
@@ -112,18 +119,14 @@ void pvr_init_tile_matrices(void) {
         pvr_init_tile_matrix(i);
 }
 
-void pvr_set_presort_mode(bool presort) {
-    uint32_t tile_matrix;
+/* Rewrite the control words of the given TA buffer's tile matrix */
+static void pvr_write_tile_matrix_flags(int which) {
+    volatile pvr_ta_buffers_t *buf = pvr_state.ta_buffers + which;
     uint32_t *vr;
     int x, y;
 
-    if(__predict_false(!pvr_state.vbuf_doublebuf))
-	    pvr_wait_render_done();
-
-    pvr_state.presort = presort;
-
-    tile_matrix = pvr_state.ta_buffers[pvr_state.ta_target].tile_matrix;
-    vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(tile_matrix) + PVR_RA_ENTRY_WORDS;
+    /* Skip the dummy entry */
+    vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(buf->tile_matrix) + PVR_RA_ENTRY_WORDS;
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
@@ -134,6 +137,21 @@ void pvr_set_presort_mode(bool presort) {
     }
 
     vr[-PVR_RA_ENTRY_WORDS] |= PVR_RA_LAST;
+
+    buf->tile_matrix_key = pvr_tile_matrix_key();
+}
+
+void pvr_sync_tile_matrix(int which) {
+    if(pvr_state.ta_buffers[which].tile_matrix_key != pvr_tile_matrix_key())
+        pvr_write_tile_matrix_flags(which);
+}
+
+void pvr_set_presort_mode(bool presort) {
+    if(__predict_false(!pvr_state.vbuf_doublebuf))
+        pvr_wait_render_done();
+
+    pvr_state.presort = presort;
+    pvr_write_tile_matrix_flags(pvr_state.ta_target);
 }
 
 

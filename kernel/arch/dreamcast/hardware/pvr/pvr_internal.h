@@ -122,6 +122,7 @@ typedef struct {
     uint32_t  opb_addresses[PVR_OPB_COUNT];        /* Object pointer buffers (of each type) */
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
+    uint32_t  tile_matrix_key;                /* Settings (presort mode) the tile matrix was written with */
 } pvr_ta_buffers_t;
 
 // DMA buffers structure: we have two sets of these
@@ -267,6 +268,10 @@ void pvr_allocate_buffers(const pvr_init_params_t *params);
 
 /* Fill the tile matrices (after it's initialized) */
 void pvr_init_tile_matrices(void);
+
+/* Rewrite a TA buffer's tile matrix if it doesn't match the current settings
+   (presort mode). */
+void pvr_sync_tile_matrix(int which);
 
 /* The region array (RA), called the tile matrix in KOS: a zero header of
    PVR_TILE_MATRIX_HEADER_SIZE bytes, a dummy entry, then the entries of the
