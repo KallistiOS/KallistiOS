@@ -184,7 +184,8 @@ void spu_memread(void *dst_void, uintptr_t src, size_t length) {
     }
 }
 
-void spu_memset(uintptr_t dst, uint32_t what, size_t length) {
+/* Fill length bytes at a full G2 address with a 32-bit value */
+static void spu_fill(uintptr_t dst, uint32_t what, size_t length) {
     uint32_t  blank[8];
     int i;
 
@@ -195,9 +196,6 @@ void spu_memset(uintptr_t dst, uint32_t what, size_t length) {
     /* Initialize the array */
     for(i = 0; i < 8; i++)
         blank[i] = what;
-
-    /* Add in the SPU RAM base */
-    dst |= SPU_RAM_UNCACHED_BASE;
 
     while(length >= 8) {
         g2_fifo_wait();
@@ -211,6 +209,11 @@ void spu_memset(uintptr_t dst, uint32_t what, size_t length) {
         g2_fifo_wait();
         g2_write_block_32(blank, dst, length);
     }
+}
+
+void spu_memset(uintptr_t dst, uint32_t what, size_t length) {
+    /* Add in the SPU RAM base */
+    spu_fill(dst | SPU_RAM_UNCACHED_BASE, what, length);
 }
 
 void spu_memset_sq(uintptr_t dst, uint32_t what, size_t length) {
@@ -353,13 +356,41 @@ void spu_master_mixer(int volume, int stereo) {
                 spu_ram_mode());
 }
 
+/* Silence and stop the DSP. Resetting the ARM leaves the DSP running, and
+   a program before this one may have left it with its outputs open and DC
+   in EFREG: turning the master volume up over that is a loud bang, and
+   clearing sound RAM under its ring is noise. Turn every DSP output off,
+   then clear the program (an all-zero step writes nothing), its
+   coefficients, addresses, TEMP, MEMS and EFREG, and the ring setting.
+   The CDDA inputs (EXTS) are left alone. */
+static void spu_dsp_reset(void) {
+    /* EFSDL/EFPAN of the 16 DSP outputs */
+    spu_fill(SNDREGADDR(0x2000), 0, 16 * 4);
+
+    /* COEF (0x3000), MADRS (0x3200), MPRO (0x3400) */
+    spu_fill(SNDREGADDR(0x3000), 0, 0x300 * 4);
+
+    /* TEMP (0x4000), MEMS (0x4400) */
+    spu_fill(SNDREGADDR(0x4000), 0, (256 + 64) * 4);
+
+    /* EFREG */
+    spu_fill(SNDREGADDR(0x4580), 0, 16 * 4);
+
+    /* RBL/RBP */
+    g2_fifo_wait();
+    g2_write_32(SNDREGADDR(0x2804), 0);
+}
+
 /* Initialize the SPU; by default it will be left in a state of
    reset until you upload a program. */
 int spu_init(void) {
     /* Set the RAM mode (2MB or 8MB) and default to stereo/min volume */
     g2_write_32(SNDREGADDR(0x2800), spu_ram_mode());
 
-    /* Stop the ARM */
+    /* Stop the ARM, so its program can't reopen the DSP outputs, and
+       silence and stop the DSP before spu_disable() turns the volume up */
+    g2_write_32(SNDREGADDR(0x2c00), g2_read_32(SNDREGADDR(0x2c00)) | 1);
+    spu_dsp_reset();
     spu_disable();
 
     /* Clear out sound RAM */
