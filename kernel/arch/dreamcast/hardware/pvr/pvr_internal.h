@@ -165,6 +165,7 @@ typedef struct {
 
     // List continuation state
     int       group_count;               // List groups per scene (>= 1)
+    int       group_cur;                 // Group being submitted
     uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
     uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
     uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group

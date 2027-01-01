@@ -127,6 +127,7 @@ void pvr_scene_begin(void) {
     pvr_state.next_to_texture = 0;
     pvr_state.ta_checked_ready = 0;
     pvr_state.lists_closed = 0;
+    pvr_state.group_cur = 0;
 
     // Get general stuff ready.
     pvr_state.list_reg_open = PVR_LIST_NONE;
@@ -296,10 +297,11 @@ int pvr_list_flush(pvr_list_t list) {
     return -1;
 }
 
-/* Close the scene's lists. A list that is collected in RAM (vertex DMA) is
-   ended there, with a blank header if it got nothing, and sent by DMA; any
-   other one is submitted blank, unless the scene submitted it. Each list
-   then raises its done interrupt. Nothing here waits for the DMA. */
+/* Close the current list group. A list of the group that is collected in RAM
+   (vertex DMA) is ended there, with a blank header if it got nothing, and
+   sent by DMA; any other one is submitted blank, unless the scene submitted
+   it. Each list of the group then raises its done interrupt. Nothing here
+   waits for the DMA. */
 static void pvr_group_close(void) {
     volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
     uint32_t lists = 0;
@@ -310,7 +312,7 @@ static void pvr_group_close(void) {
         pvr_list_finish();
 
     for(i = 0; i < PVR_OPB_COUNT; i++) {
-        if(!(pvr_state.lists_enabled & BIT(i)))
+        if(!(pvr_state.group_lists[pvr_state.group_cur] & BIT(i)))
             continue;
 
         if(pvr_list_uses_dma(i)) {
@@ -341,7 +343,7 @@ static void pvr_group_close(void) {
        directly. */
     pvr_start_ta_rendering();
 
-    if(pvr_state.dma_mode)
+    if(pvr_state.dma_mode && !pvr_state.group_cur)
         pvr_sync_stats(PVR_SYNC_REGSTART);
 
     if(lists)
