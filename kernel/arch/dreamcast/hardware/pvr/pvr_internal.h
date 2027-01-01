@@ -138,6 +138,14 @@ typedef struct {
     uint32_t  frame, frame_size;      // Output frame buffer, size
 } pvr_frame_buffers_t;
 
+/* What the driver keeps for each list group. */
+typedef struct {
+    uint32_t  lists;                    // (1 << idx) for each list the group has bins for
+    uint32_t  reg_mask;                 // TA_ALLOC_CTRL value of the group
+    uint32_t  opb;                      // Offset of the group's first OPBs from the OPB area
+    uint32_t  bin_size[PVR_OPB_COUNT];  // Bin size of each list, in bytes
+} pvr_group_t;
+
 /* PVR status structure; not only will this hold status information,
    but it will also server as the wait object for the frame-complete
    genwaits. */
@@ -174,10 +182,8 @@ typedef struct {
     int       group_fed;                 // >0 once the TA has been given every list of the group being sent
     int       group_sync;                // >0 if a group was sent and not waited for (pvr_group_sync())
     uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
-    uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
-    uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group
-    uint32_t  group_opb[PVR_MAX_LIST_GROUPS];        // Offset of each group's first OPBs from the OPB area
-    uint32_t  group_bin_size[PVR_MAX_LIST_GROUPS][PVR_OPB_COUNT]; // Bin size of each list in each group, in bytes
+    pvr_group_t  *groups;                // group_count of them: group0, or allocated by pvr_init()
+    pvr_group_t  group0;                 // The group of a scene without list continuation
     uint8_t   lists_done_target[PVR_OPB_COUNT];      // Done interrupts expected per scene for each list (groups using it)
 
     semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture), or a list group being sent
@@ -287,7 +293,7 @@ static inline int pvr_lists_done_by(int group, int list) {
     int g, n = 0;
 
     for(g = 0; g <= group; g++)
-        n += !!(pvr_state.group_lists[g] & BIT(list));
+        n += !!(pvr_state.groups[g].lists & BIT(list));
 
     return n;
 }

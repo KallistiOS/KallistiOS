@@ -114,12 +114,12 @@ static void pvr_init_tile_matrix(int which) {
 
                 /* Opaque poly, opaque volume mod, translucent poly,
                    translucent volume mod and punch-thru poly buffers */
-                opb = buf->opb + pvr_state.group_opb[g];
+                opb = buf->opb + pvr_state.groups[g].opb;
 
                 for(i = 0; i < PVR_OPB_COUNT; i++) {
-                    if(pvr_state.group_lists[g] & BIT(i)) {
-                        vr[1 + i] = opb + (pvr_state.group_bin_size[g][i] * tn);
-                        opb += pvr_state.group_bin_size[g][i] * pvr_state.tw * pvr_state.th;
+                    if(pvr_state.groups[g].lists & BIT(i)) {
+                        vr[1 + i] = opb + (pvr_state.groups[g].bin_size[i] * tn);
+                        opb += pvr_state.groups[g].bin_size[i] * pvr_state.tw * pvr_state.th;
                     }
                     else {
                         vr[1 + i] = PVR_RA_LIST_EMPTY;
@@ -265,16 +265,16 @@ int pvr_allocate_buffers(const pvr_init_params_t *params) {
         /* Previously, we specified BIT(20) to say that the OPB grows "down"
            when the TA needs more than one. To make it grow "up" instead
            (increasing addresses), we set 0 as the default value. */
-        pvr_state.group_reg_mask[g] = 0;
-        pvr_state.group_lists[g] = 0;
-        pvr_state.group_opb[g] = opb_total_size;
+        pvr_state.groups[g].reg_mask = 0;
+        pvr_state.groups[g].lists = 0;
+        pvr_state.groups[g].opb = opb_total_size;
 
         for(i = 0; i < PVR_OPB_COUNT; i++) {
             /* in bytes */
-            pvr_state.group_bin_size[g][i] = WORDS_TO_BYTES(sizes[i]);
+            pvr_state.groups[g].bin_size[i] = WORDS_TO_BYTES(sizes[i]);
 
             /* Calculate the total size of the OPBs for this list */
-            group_size += pvr_state.group_bin_size[g][i] * pvr_state.tw * pvr_state.th;
+            group_size += pvr_state.groups[g].bin_size[i] * pvr_state.tw * pvr_state.th;
 
             switch(sizes[i]) {
                 case PVR_BINSIZE_0:
@@ -296,13 +296,13 @@ int pvr_allocate_buffers(const pvr_init_params_t *params) {
             }
 
             if(sconst > 0) {
-                pvr_state.group_lists[g] |= BIT(i);
-                pvr_state.group_reg_mask[g] |= sconst << (4 * i);
+                pvr_state.groups[g].lists |= BIT(i);
+                pvr_state.groups[g].reg_mask |= sconst << (4 * i);
                 pvr_state.lists_done_target[i]++;
             }
         }
 
-        pvr_state.lists_enabled |= pvr_state.group_lists[g];
+        pvr_state.lists_enabled |= pvr_state.groups[g].lists;
         opb_total_size += group_size;
 
         if(group_size > opb_group_max)
@@ -434,7 +434,7 @@ int pvr_allocate_buffers(const pvr_init_params_t *params) {
         dbglog(DBG_KDEBUG, "  frame/frame_size: %08lx/%08lx\n", fbuf->frame, fbuf->frame_size);
     }
 
-    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.group_reg_mask[0]);
+    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.groups[0].reg_mask);
     dbglog(DBG_KDEBUG, "  w/h = %d/%d, tw/th = %d/%d\n", pvr_state.w, pvr_state.h,
            pvr_state.tw, pvr_state.th);
     dbglog(DBG_KDEBUG, "  zclip %08lx\n", *((uint32_t *)&pvr_state.zclip));

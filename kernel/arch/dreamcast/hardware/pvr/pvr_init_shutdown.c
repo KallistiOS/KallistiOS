@@ -7,6 +7,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <dc/pvr.h>
 #include <dc/video.h>
@@ -27,6 +28,16 @@
    buffer. This is equivalent to the old ta_init_defaults() for now. */
 int pvr_init_defaults(void) {
     return pvr_init(&pvr_default_params);
+}
+
+/* Free the list group state, if pvr_init() allocated it, and leave the
+   state with its own single group. */
+static void pvr_free_groups(void) {
+    if(pvr_state.groups != (pvr_group_t *)&pvr_state.group0)
+        free(pvr_state.groups);
+
+    pvr_state.groups = (pvr_group_t *)&pvr_state.group0;
+    pvr_state.group_count = 1;
 }
 
 /* Initialize the PVR chip to ready status, enabling the specified lists
@@ -116,11 +127,27 @@ int pvr_init(const pvr_init_params_t *params) {
     pvr_state.group_presort = params->autosort_disabled ?
                              GENMASK(pvr_state.group_count - 1, 0) : 0;
 
+    /* The state of each list group: only a scene in several groups needs
+       more than the one in pvr_state. */
+    if(pvr_state.group_count > 1) {
+        pvr_state.groups = calloc(pvr_state.group_count, sizeof(pvr_group_t));
+
+        if(!pvr_state.groups) {
+            dbglog(DBG_ERROR, "pvr: out of memory for %d list groups\n",
+                   pvr_state.group_count);
+            return -1;
+        }
+    }
+    else {
+        pvr_state.groups = (pvr_group_t *)&pvr_state.group0;
+    }
+
     /* Everything's clear, do the initial buffer pointer setup */
     if(pvr_allocate_buffers(params) < 0) {
         dbglog(DBG_ERROR, "pvr: the buffers don't fit in VRAM (%d list "
                "group%s)\n", pvr_state.group_count,
                pvr_state.group_count > 1 ? "s" : "");
+        pvr_free_groups();
         return -1;
     }
 
@@ -269,6 +296,9 @@ int pvr_shutdown(void) {
 
     /* Destroy the mutex */
     sem_destroy((semaphore_t *)&pvr_state.dma_lock);
+
+    /* The interrupt handlers are gone: nothing reads the list groups now */
+    pvr_free_groups();
 
     /* Clear video memory */
     vid_empty();

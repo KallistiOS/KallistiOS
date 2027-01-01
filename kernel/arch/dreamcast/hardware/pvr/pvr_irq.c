@@ -45,7 +45,7 @@ static void pvr_group_advance(void) {
         // Usually the done interrupts come before the DMA's, but the order
         // isn't guaranteed.
         for(i = 0; i < PVR_OPB_COUNT; i++) {
-            if((pvr_state.group_lists[next - 1] & BIT(i)) &&
+            if((pvr_state.groups[next - 1].lists & BIT(i)) &&
                pvr_state.lists_done[i] < pvr_lists_done_by(next - 1, i))
                 return;
         }
@@ -109,7 +109,7 @@ static void pvr_group_lock(void) {
 
             /* Say which lists the TA didn't finish. */
             for(i = 0; g >= 0 && i < PVR_OPB_COUNT; i++) {
-                if((pvr_state.group_lists[g] & BIT(i)) &&
+                if((pvr_state.groups[g].lists & BIT(i)) &&
                    pvr_state.lists_done[i] < pvr_lists_done_by(g, i))
                     dbglog(DBG_WARNING, "pvr:   list %u: %d done interrupts, "
                            "expected %d\n", i, pvr_state.lists_done[i],

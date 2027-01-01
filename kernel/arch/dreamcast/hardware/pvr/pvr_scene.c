@@ -194,7 +194,7 @@ int pvr_list_begin(pvr_list_t list) {
 
     if(pvr_state.group_count > 1) {
         /* The list must have bins in the current group */
-        if(!(pvr_state.group_lists[pvr_state.group_cur] & BIT(list))) {
+        if(!(pvr_state.groups[pvr_state.group_cur].lists & BIT(list))) {
             dbglog(DBG_WARNING, "pvr_list_begin: list %d has no bins in "
                    "list group %d\n", list, pvr_state.group_cur);
             return -1;
@@ -328,7 +328,7 @@ static void pvr_group_close(int next) {
         pvr_list_finish();
 
     for(i = 0; i < PVR_OPB_COUNT; i++) {
-        if(!(pvr_state.group_lists[pvr_state.group_cur] & BIT(i)))
+        if(!(pvr_state.groups[pvr_state.group_cur].lists & BIT(i)))
             continue;
 
         if(pvr_list_uses_dma(i)) {
