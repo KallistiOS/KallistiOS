@@ -296,82 +296,78 @@ int pvr_list_flush(pvr_list_t list) {
     return -1;
 }
 
+/* Close the scene's lists. A list that is collected in RAM (vertex DMA) is
+   ended there, with a blank header if it got nothing, and sent by DMA; any
+   other one is submitted blank, unless the scene submitted it. Each list
+   then raises its done interrupt. Nothing here waits for the DMA. */
+static void pvr_group_close(void) {
+    volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
+    uint32_t lists = 0;
+    int i;
+
+    /* If a list was open, close it */
+    if(pvr_state.list_reg_open != PVR_LIST_NONE)
+        pvr_list_finish();
+
+    for(i = 0; i < PVR_OPB_COUNT; i++) {
+        if(!(pvr_state.lists_enabled & BIT(i)))
+            continue;
+
+        if(pvr_list_uses_dma(i)) {
+            /* Make sure there's at least one primitive in it */
+            if(b->ptr[i] == 0) {
+                pvr_blank_polyhdr_buf(i, (pvr_poly_hdr_t *)b->base[i]);
+                b->ptr[i] += 32;
+            }
+
+            /* Put a zero-marker on the end */
+            memset(b->base[i] + b->ptr[i], 0, 32);
+            b->ptr[i] += 32;
+
+            /* Verify that there is no overrun */
+            assert(b->ptr[i] <= b->size[i]);
+
+            lists |= BIT(i);
+        }
+        else if(!(pvr_state.lists_closed & BIT(i))) {
+            /* The list wasn't submitted: submit a blank one now */
+            pvr_list_begin(i);
+            pvr_blank_polyhdr(i);
+            pvr_list_finish();
+        }
+    }
+
+    /* The TA must be done with the previous scene, as for a list submitted
+       directly. */
+    pvr_start_ta_rendering();
+
+    if(pvr_state.dma_mode)
+        pvr_sync_stats(PVR_SYNC_REGSTART);
+
+    if(lists)
+        pvr_start_dma(lists);
+}
+
 /* Call this after you have finished submitting all data for a frame; once
    this has been called, you can not submit any more data until one of the
    pvr_scene_begin() functions is called again. An error (-1) is returned if
    you have not started a scene already. */
 int pvr_scene_finish(void) {
-    int i, o;
-    uint32_t lists = 0;
-    volatile pvr_dma_buffers_t *b;
+    int o;
 
-    // If we're in DMA mode, then this works a little differently...
     if(pvr_state.dma_mode) {
-        // If any enabled lists are empty, fill them with a blank polyhdr. Also
-        // add a zero-marker to the end of each list.
-        b = pvr_state.dma_buffers + pvr_state.ram_target;
-
-        for(i = 0; i < PVR_OPB_COUNT; i++) {
-            /* We never enabled the list globally with pvr_init() - skip it */
-            if(!(pvr_state.lists_enabled & BIT(i)))
-                continue;
-
-            /* We never associated an in-RAM DMA vertex buffer with the given
-               list type, because we're using hybrid rendering and submit
-               that list type directly. If it wasn't used in this scene,
-               submit a blank one now */
-            if(!pvr_list_uses_dma(i)) {
-                if(!(pvr_state.lists_closed & BIT(i))) {
-                    pvr_list_begin(i);
-                    pvr_blank_polyhdr(i);
-                    pvr_list_finish();
-                }
-
-                continue;
-            }
-
-            // Make sure there's at least one primitive in each.
-            if(b->ptr[i] == 0) {
-                pvr_blank_polyhdr_buf(i, (pvr_poly_hdr_t*)(b->base[i]));
-                b->ptr[i] += 32;
-            }
-
-            // Put a zero-marker on the end.
-            memset(b->base[i] + b->ptr[i], 0, 32);
-            b->ptr[i] += 32;
-
-            // Verify that there is no overrun.
-            assert(b->ptr[i] <= b->size[i]);
-
-            lists |= BIT(i);
-        }
-
-        pvr_start_ta_rendering();
-
-        // Flip buffers and mark them complete.
-        o = irq_disable();
+        // Mark the buffers complete.
         pvr_state.dma_buffers[pvr_state.ram_target].ready = 1;
+        pvr_sync_stats(PVR_SYNC_BUFDONE);
+    }
+
+    pvr_group_close();
+
+    if(pvr_state.dma_mode) {
+        // Flip buffers.
+        o = irq_disable();
         pvr_state.ram_target ^= 1;
         irq_restore(o);
-
-        pvr_sync_stats(PVR_SYNC_BUFDONE);
-
-        pvr_start_dma(lists);
-    }
-    else {
-        /* If a list was open, close it */
-        if(pvr_state.list_reg_open != PVR_LIST_NONE)
-            pvr_list_finish();
-
-        /* If any lists weren't submitted, then submit blank ones now */
-        for(i = 0; i < PVR_OPB_COUNT; i++) {
-            if((pvr_state.lists_enabled & BIT(i))
-                    && (!(pvr_state.lists_closed & BIT(i)))) {
-                pvr_list_begin(i);
-                pvr_blank_polyhdr(i);
-                pvr_list_finish();
-            }
-        }
     }
 
     /* Ok, now it's just a matter of waiting for the interrupt... */

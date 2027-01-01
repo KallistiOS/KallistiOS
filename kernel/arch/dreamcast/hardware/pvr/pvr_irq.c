@@ -53,11 +53,9 @@ static void dma_next_list(void *thread) {
 }
 
 void pvr_start_dma(uint32_t lists) {
-    pvr_sync_stats(PVR_SYNC_REGSTART);
-
     sem_wait((semaphore_t *)&pvr_state.dma_lock);
 
-    pvr_state.dma_target = pvr_state.ram_target ^ 1;
+    pvr_state.dma_target = pvr_state.ram_target;
     pvr_state.lists_to_dma = lists;
 
     // Begin DMAing the first list.
