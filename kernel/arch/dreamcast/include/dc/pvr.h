@@ -651,6 +651,18 @@ Striplength set to 2 */
 #define PVR_BINSIZE_32  32  /**< \brief 32-word (128-byte) length */
 /** @} */
 
+/** \brief   Settings of one list group (TA list continuation).
+    \ingroup pvr_init
+
+    \sa pvr_init_params_t::list_groups, \ref pvr_list_cont
+*/
+typedef struct pvr_list_group_params {
+    /** \brief  Bin sizes of the group's lists, in the order of
+                pvr_init_params_t::opb_sizes. PVR_BINSIZE_0 disables a list
+                in this group. */
+    int     opb_sizes[5];
+} pvr_list_group_params_t;
+
 /** \brief   PVR initialization structure
     \ingroup pvr_init
 
@@ -735,14 +747,28 @@ typedef struct {
         left by the earlier ones. See \ref pvr_list_cont for details.
 
         Every extra group costs one more set of object pointer bins (the
-        opb_sizes above times the tile count) per TA buffer, plus 24 bytes of
-        region array per tile. The overflow bins (opb_overflow_count) are
-        shared by the groups.
+        opb_sizes above times the tile count, or the group's own sizes, see
+        list_groups) per TA buffer, plus 24 bytes of region array per tile.
 
         List groups work with vertex DMA (dma_enabled) as well: see
         pvr_list_continue().
     */
     int     list_group_count;
+
+    /** \brief  Bin sizes of each list group.
+
+        NULL to give every group the bin sizes in opb_sizes. Otherwise an
+        array of list_group_count entries: group g uses the bin sizes in
+        list_groups[g].opb_sizes, and opb_sizes is not used. A list with
+        bin size PVR_BINSIZE_0 in a group is disabled in that group: it
+        can't be opened in it, and costs no bins there. Every group needs at
+        least one list.
+
+        So a group that only draws translucent polygons, say, reserves no
+        opaque bins. The overflow bins (opb_overflow_count) are shared by all
+        groups and sized after the largest group.
+    */
+    const struct pvr_list_group_params *list_groups;
 
 } pvr_init_params_t;
 
@@ -1131,7 +1157,7 @@ int pvr_scene_finish(void);
     weren't submitted in it, starts the DMA of its lists collected in RAM
     (vertex DMA), and has the TA move on to the next group with TA list
     continuation (TA_LIST_CONT) once it has taken them all. After this call,
-    every enabled list type can be opened again.
+    every list type the next group has bins for can be opened again.
 
     This doesn't wait for the DMA or for the TA: the next list submitted
     directly does, and so does the next call of this or pvr_scene_finish().

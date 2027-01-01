@@ -258,7 +258,8 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
            sizeof(pvr_state.lists_done_target));
 
     for(g = 0; g < pvr_state.group_count; g++) {
-        const int *sizes = params->opb_sizes;
+        const int *sizes = params->list_groups ?
+                           params->list_groups[g].opb_sizes : params->opb_sizes;
         uint32_t group_size = 0;
 
         /* Previously, we specified BIT(20) to say that the OPB grows "down"
