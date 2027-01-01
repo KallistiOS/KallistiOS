@@ -714,6 +714,9 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
         return got_bytes;
     }
     if(stream->get_data) {
+        /* The callback may reuse a buffer that is still being transferred. */
+        sem_wait(&stream_sem);
+        sem_signal(&stream_sem);
         data = stream->get_data(hnd, needed_bytes, &got_bytes);
     }
 
