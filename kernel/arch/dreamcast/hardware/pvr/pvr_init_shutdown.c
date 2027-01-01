@@ -56,6 +56,14 @@ int pvr_init(const pvr_init_params_t *params) {
         return -1;
     }
 
+    /* Check the list group count */
+    if(params->list_group_count < 0 ||
+       params->list_group_count > PVR_MAX_LIST_GROUPS) {
+        dbglog(DBG_ERROR, "pvr: list_group_count %d out of range (0 to %d)\n",
+               params->list_group_count, PVR_MAX_LIST_GROUPS);
+        return -1;
+    }
+
     /* Clear out video memory */
     vid_empty();
 
@@ -74,8 +82,9 @@ int pvr_init(const pvr_init_params_t *params) {
 
     pvr_state.vbuf_doublebuf = !params->vbuf_doublebuf_disabled;
 
-    /* One list group for now, and the translucent sort mode of each */
-    pvr_state.group_count = 1;
+    /* List groups, and the translucent sort mode of each */
+    pvr_state.group_count = params->list_group_count > 1 ?
+                            params->list_group_count : 1;
     pvr_state.group_presort = params->autosort_disabled ?
                              GENMASK(pvr_state.group_count - 1, 0) : 0;
 

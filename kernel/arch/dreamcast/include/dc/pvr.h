@@ -725,9 +725,28 @@ typedef struct {
         when GPU-bound. */
     int     vbuf_doublebuf_disabled;
 
+    /** \brief  Number of list groups per scene (TA list continuation).
+
+        Set to 0 or 1 for the usual single group of lists per scene. Set to 2
+        up to \ref PVR_MAX_LIST_GROUPS to send each scene in that many
+        groups; pvr_list_continue() closes a group and starts the next. Each
+        group has its own set of lists, every enabled list type can be opened
+        again in each group, and a later group draws over the colour and depth
+        left by the earlier ones. See \ref pvr_list_cont for details.
+
+        Every extra group costs one more set of object pointer bins (the
+        opb_sizes above times the tile count) per TA buffer, plus 24 bytes of
+        region array per tile. The overflow bins (opb_overflow_count) are
+        shared by the groups.
+
+        List groups work with vertex DMA (dma_enabled) as well: see
+        pvr_list_continue().
+    */
+    int     list_group_count;
+
 } pvr_init_params_t;
 
-/** \brief   Maximum number of list groups in a scene.
+/** \brief   Maximum value of pvr_init_params_t::list_group_count.
     \ingroup pvr_init
 */
 #define PVR_MAX_LIST_GROUPS 32
@@ -1091,6 +1110,40 @@ int pvr_list_flush(pvr_list_t list);
     \retval -1              On error (no scene started).
 */
 int pvr_scene_finish(void);
+
+/** \defgroup pvr_list_cont TA List Continuation
+    \brief                  Sending a scene's lists in several groups
+    \ingroup                pvr_scene_mgmt
+
+    With pvr_init_params_t::list_group_count set above 1, a scene is made of
+    that many list groups. Each group has its own opaque, opaque modifier,
+    translucent, translucent modifier and punch-through lists. Within a
+    group, the lists work as in a scene without continuation.
+    pvr_list_continue() closes the current group and starts the next through
+    TA list continuation, after which every list type can be opened again.
+
+    @{
+*/
+
+/** \brief   Close the current list group and start the next one.
+
+    Closes the open list, submits blank lists for the group's lists that
+    weren't submitted in it, starts the DMA of its lists collected in RAM
+    (vertex DMA), and has the TA move on to the next group with TA list
+    continuation (TA_LIST_CONT) once it has taken them all. After this call,
+    every enabled list type can be opened again.
+
+    This doesn't wait for the DMA or for the TA: the next list submitted
+    directly does, and so does the next call of this or pvr_scene_finish().
+
+    \retval 0               On success.
+    \retval -1              If the scene is already in its last group.
+
+    \sa pvr_init_params_t::list_group_count
+*/
+int pvr_list_continue(void);
+
+/** @} */
 
 /** \brief   Block the caller until the PVR system is ready for another frame to
              be submitted.

@@ -357,12 +357,29 @@ static void pvr_group_close(int next) {
         pvr_group_send(lists, next);
 }
 
+int pvr_list_continue(void) {
+    if(pvr_state.group_cur >= pvr_state.group_count - 1)
+        return -1;
+
+    pvr_group_close(pvr_state.group_cur + 1);
+
+    pvr_state.lists_closed = 0;
+    pvr_state.group_cur++;
+
+    return 0;
+}
+
 /* Call this after you have finished submitting all data for a frame; once
    this has been called, you can not submit any more data until one of the
    pvr_scene_begin() functions is called again. An error (-1) is returned if
    you have not started a scene already. */
 int pvr_scene_finish(void) {
     int o;
+
+    /* The region array has entries for every list group: the groups the
+       scene didn't use are submitted empty. */
+    while(pvr_state.group_cur < pvr_state.group_count - 1)
+        pvr_list_continue();
 
     if(pvr_state.dma_mode) {
         // Mark the buffers complete.
