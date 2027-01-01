@@ -180,6 +180,23 @@ void pvr_set_presort_mode(bool presort) {
     pvr_write_tile_matrix_flags(pvr_state.ta_target);
 }
 
+int pvr_set_group_presort(int group, bool presort) {
+    if(group < 0 || group >= pvr_state.group_count)
+        return -1;
+
+    if(__predict_false(!pvr_state.vbuf_doublebuf))
+        pvr_wait_render_done();
+
+    if(presort)
+        pvr_state.group_presort |= BIT(group);
+    else
+        pvr_state.group_presort &= ~BIT(group);
+
+    pvr_write_tile_matrix_flags(pvr_state.ta_target);
+
+    return 0;
+}
+
 
 /* Allocate PVR buffers given a set of parameters
 
