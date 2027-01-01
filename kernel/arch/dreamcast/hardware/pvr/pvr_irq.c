@@ -27,6 +27,9 @@
    rendering time.
 */
 
+/* How long the TA gets to take the lists of a list group, in ms */
+#define PVR_GROUP_TIMEOUT_MS 100
+
 /* The TA has been given every list of the group being sent. Once it has
    taken them (their done interrupts), move it on to the next group, if there
    is one, and free the channel for the next group or DMA. Called with
@@ -87,11 +90,46 @@ static void dma_next_list(void *thread) {
     pvr_group_advance();
 }
 
+/* Take the channel. If the TA never finishes the lists of the group sent
+   before (a list it has no room for, say), go on without it after a while,
+   so that the scene ends. */
+static void pvr_group_lock(void) {
+    unsigned int i;
+    int g;
+
+    while(sem_wait_timed((semaphore_t *)&pvr_state.dma_lock,
+                         PVR_GROUP_TIMEOUT_MS) < 0) {
+        irq_disable_scoped();
+
+        if(pvr_state.group_fed) {
+            g = pvr_state.group_next - 1;
+
+            dbglog(DBG_WARNING, "pvr: timed out waiting for the lists of "
+                   "list group %d\n", g);
+
+            /* Say which lists the TA didn't finish. */
+            for(i = 0; g >= 0 && i < PVR_OPB_COUNT; i++) {
+                if((pvr_state.group_lists[g] & BIT(i)) &&
+                   pvr_state.lists_done[i] < pvr_lists_done_by(g, i))
+                    dbglog(DBG_WARNING, "pvr:   list %u: %d done interrupts, "
+                           "expected %d\n", i, pvr_state.lists_done[i],
+                           pvr_lists_done_by(g, i));
+            }
+
+            if(pvr_state.group_next)
+                pvr_ta_continue_group(pvr_state.group_next);
+
+            pvr_state.group_fed = 0;
+            sem_signal((semaphore_t *)&pvr_state.dma_lock);
+        }
+    }
+}
+
 void pvr_group_send(uint32_t lists, int next) {
     volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
     unsigned int i;
 
-    sem_wait((semaphore_t *)&pvr_state.dma_lock);
+    pvr_group_lock();
 
     irq_disable_scoped();
 
@@ -117,7 +155,7 @@ void pvr_group_sync(void) {
     if(!pvr_state.group_sync)
         return;
 
-    sem_wait((semaphore_t *)&pvr_state.dma_lock);
+    pvr_group_lock();
     sem_signal((semaphore_t *)&pvr_state.dma_lock);
 
     pvr_state.group_sync = 0;
