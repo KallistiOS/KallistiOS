@@ -31,8 +31,8 @@ static void dma_next_list(void *thread) {
     volatile pvr_dma_buffers_t *b;
     unsigned int i;
 
-    // Get the buffers for this frame.
-    b = pvr_state.dma_buffers + (pvr_state.ram_target ^ 1);
+    // Get the buffers the lists are sent from.
+    b = pvr_state.dma_buffers + pvr_state.dma_target;
 
     if(pvr_state.lists_to_dma) {
         i = __builtin_ctz(pvr_state.lists_to_dma);
@@ -49,7 +49,7 @@ static void dma_next_list(void *thread) {
     sem_signal((semaphore_t *)&pvr_state.dma_lock);
 
     // Buffers are now empty again
-    pvr_state.dma_buffers[pvr_state.ram_target ^ 1].ready = 0;
+    pvr_state.dma_buffers[pvr_state.dma_target].ready = 0;
 }
 
 void pvr_start_dma(uint32_t lists) {
@@ -57,6 +57,7 @@ void pvr_start_dma(uint32_t lists) {
 
     sem_wait((semaphore_t *)&pvr_state.dma_lock);
 
+    pvr_state.dma_target = pvr_state.ram_target ^ 1;
     pvr_state.lists_to_dma = lists;
 
     // Begin DMAing the first list.

@@ -164,6 +164,7 @@ typedef struct {
     uint32_t  lists_closed;             // (1 << idx) for each list which the SH4 has lost interest in
     uint32_t  lists_transferred;        // (1 << idx) for each list which has completely transferred to the TA
     uint32_t  lists_to_dma;             // (1 << idx) for each list the running vertex DMA has yet to send (DMA mode only)
+    int       dma_target;               // RAM buffer the running vertex DMA sends from
 
     bool      presort;                  // True if translucent lists are presorted
 
