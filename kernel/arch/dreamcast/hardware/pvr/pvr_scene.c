@@ -302,6 +302,7 @@ int pvr_list_flush(pvr_list_t list) {
    you have not started a scene already. */
 int pvr_scene_finish(void) {
     int i, o;
+    uint32_t lists = 0;
     volatile pvr_dma_buffers_t *b;
 
     // If we're in DMA mode, then this works a little differently...
@@ -340,6 +341,8 @@ int pvr_scene_finish(void) {
 
             // Verify that there is no overrun.
             assert(b->ptr[i] <= b->size[i]);
+
+            lists |= BIT(i);
         }
 
         pvr_start_ta_rendering();
@@ -352,7 +355,7 @@ int pvr_scene_finish(void) {
 
         pvr_sync_stats(PVR_SYNC_BUFDONE);
 
-        pvr_start_dma();
+        pvr_start_dma(lists);
     }
     else {
         /* If a list was open, close it */

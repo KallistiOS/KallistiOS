@@ -163,7 +163,7 @@ typedef struct {
     pvr_list_t  list_reg_open;          // Which list is open for registration, if any? (non-DMA only)
     uint32_t  lists_closed;             // (1 << idx) for each list which the SH4 has lost interest in
     uint32_t  lists_transferred;        // (1 << idx) for each list which has completely transferred to the TA
-    uint32_t  lists_dmaed;              // (1 << idx) for each list which has been DMA'd (DMA mode only)
+    uint32_t  lists_to_dma;             // (1 << idx) for each list the running vertex DMA has yet to send (DMA mode only)
 
     bool      presort;                  // True if translucent lists are presorted
 
@@ -335,6 +335,8 @@ void pvr_blank_polyhdr_buf(int type, pvr_poly_hdr_t * buf);
 void pvr_int_handler(uint32_t code, void *data);
 void pvr_vblank_handler(uint32_t code, void *data);
 
-void pvr_start_dma(void);
+/* Send the scene's lists that were collected in its RAM buffers (`lists`) to
+   the TA by DMA, in list order. Returns once the first DMA has started. */
+void pvr_start_dma(uint32_t lists);
 
 #endif

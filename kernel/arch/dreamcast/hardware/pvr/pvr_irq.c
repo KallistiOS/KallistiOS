@@ -25,39 +25,25 @@
    rendering time.
 */
 
-// Find the next list to DMA out. If we have none left to do, then do
-// nothing. Otherwise, start the DMA and chain back to us upon completion.
+// Find the next list to DMA out, start the DMA and chain back to us upon
+// completion. If we have none left to do, free up the DMA channel.
 static void dma_next_list(void *thread) {
-    volatile pvr_dma_buffers_t * b;
+    volatile pvr_dma_buffers_t *b;
     unsigned int i;
 
     // Get the buffers for this frame.
     b = pvr_state.dma_buffers + (pvr_state.ram_target ^ 1);
 
-    for(i = 0; i < PVR_OPB_COUNT; i++) {
-        if((pvr_state.lists_enabled & BIT(i))
-                && !(pvr_state.lists_dmaed & BIT(i))) {
+    if(pvr_state.lists_to_dma) {
+        i = __builtin_ctz(pvr_state.lists_to_dma);
 
-            /* If we are in PVR DMA mode, yet we haven't associated a
-               RAM-residing vertex buffer with the current list
-               (because we submitted it directly, for example),
-               mark it as complete, so we skip trying to DMA it. */
-            if(!b->base[i]) {
-                pvr_state.lists_dmaed |= BIT(i);
-                continue;
-            }
+        // Mark this list as processed.
+        pvr_state.lists_to_dma &= ~BIT(i);
 
-            // Mark this list as processed.
-            pvr_state.lists_dmaed |= BIT(i);
-
-            // Start the DMA transfer, chaining to ourselves.
-            pvr_dma_load_ta(b->base[i], b->ptr[i], 0, dma_next_list, thread);
-            return;
-        }
+        // Start the DMA transfer, chaining to ourselves.
+        pvr_dma_load_ta(b->base[i], b->ptr[i], 0, dma_next_list, thread);
+        return;
     }
-
-    // If that was the last one, then free up the DMA channel.
-    pvr_state.lists_dmaed = 0;
 
     // Unlock
     sem_signal((semaphore_t *)&pvr_state.dma_lock);
@@ -66,10 +52,12 @@ static void dma_next_list(void *thread) {
     pvr_state.dma_buffers[pvr_state.ram_target ^ 1].ready = 0;
 }
 
-void pvr_start_dma(void) {
+void pvr_start_dma(uint32_t lists) {
     pvr_sync_stats(PVR_SYNC_REGSTART);
 
     sem_wait((semaphore_t *)&pvr_state.dma_lock);
+
+    pvr_state.lists_to_dma = lists;
 
     // Begin DMAing the first list.
     dma_next_list(thd_get_current());
