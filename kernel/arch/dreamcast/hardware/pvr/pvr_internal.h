@@ -163,6 +163,8 @@ typedef struct {
     uint32_t  lists_transferred;        // (1 << idx) for each list which has completely transferred to the TA
     uint32_t  lists_dmaed;              // (1 << idx) for each list which has been DMA'd (DMA mode only)
 
+    bool      presort;                  // True if translucent lists are presorted
+
     semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture)
     int     ta_checked_ready;           // >0 if the TA has been checked to be ready for the new scene
     int     ta_busy;                    // >0 if a scene is ongoing and the TA hasn't signaled completion
@@ -264,7 +266,7 @@ typedef struct pvr_bkg_poly {
 void pvr_allocate_buffers(const pvr_init_params_t *params);
 
 /* Fill the tile matrices (after it's initialized) */
-void pvr_init_tile_matrices(bool presort);
+void pvr_init_tile_matrices(void);
 
 /* The region array (RA), called the tile matrix in KOS: a zero header of
    PVR_TILE_MATRIX_HEADER_SIZE bytes, a dummy entry, then the entries of the

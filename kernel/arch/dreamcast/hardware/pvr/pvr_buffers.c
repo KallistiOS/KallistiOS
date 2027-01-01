@@ -33,7 +33,7 @@
 /* Fill Tile Matrix buffers. This function takes a base address and sets up
    the rendering structures there. Each tile of the screen (32x32) receives
    a small buffer space. */
-static void pvr_init_tile_matrix(int which, bool presort) {
+static void pvr_init_tile_matrix(int which) {
     volatile pvr_ta_buffers_t   *buf;
     int     x, y, i, tn;
     uint32_t      *vr;  /* Note: We're working in 4-byte pointer maths in this function */
@@ -86,7 +86,7 @@ static void pvr_init_tile_matrix(int which, bool presort) {
 
             /* Control word */
             vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x)
-                    | (presort ? PVR_RA_PRESORT : 0);
+                    | (pvr_state.presort ? PVR_RA_PRESORT : 0);
 
             /* Opaque poly, opaque volume mod, translucent poly,
                translucent volume mod and punch-thru poly buffers */
@@ -105,11 +105,11 @@ static void pvr_init_tile_matrix(int which, bool presort) {
 }
 
 /* Fill all tile matrices */
-void pvr_init_tile_matrices(bool presort) {
+void pvr_init_tile_matrices(void) {
     int i;
 
     for(i = 0; i < 2; i++)
-        pvr_init_tile_matrix(i, presort);
+        pvr_init_tile_matrix(i);
 }
 
 void pvr_set_presort_mode(bool presort) {
@@ -120,13 +120,15 @@ void pvr_set_presort_mode(bool presort) {
     if(__predict_false(!pvr_state.vbuf_doublebuf))
 	    pvr_wait_render_done();
 
+    pvr_state.presort = presort;
+
     tile_matrix = pvr_state.ta_buffers[pvr_state.ta_target].tile_matrix;
     vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(tile_matrix) + PVR_RA_ENTRY_WORDS;
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
             vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x)
-                    | (presort ? PVR_RA_PRESORT : 0);
+                    | (pvr_state.presort ? PVR_RA_PRESORT : 0);
             vr += PVR_RA_ENTRY_WORDS;
         }
     }
