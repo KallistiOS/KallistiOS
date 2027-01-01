@@ -212,11 +212,11 @@ it is spread across both halves instead, and each frame buffer goes in
 whichever half has more room.
 
 */
-void pvr_allocate_buffers(const pvr_init_params_t *params) {
+int pvr_allocate_buffers(const pvr_init_params_t *params) {
     volatile pvr_ta_buffers_t   *buf;
     volatile pvr_frame_buffers_t    *fbuf;
     int i, g;
-    uint32_t  outaddr, sconst, opb_total_size, opb_group_max;
+    uint32_t  outaddr, sconst, opb_total_size, opb_group_max, half;
 
     /* Set screen sizes; pvr_init has ensured that we have a valid mode
        and all that by now, so we can freely dig into the vid_mode
@@ -363,8 +363,8 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         outaddr = __align_up(outaddr, 128);
     }
 
-    /* Texture ram is whatever is left */
-    pvr_state.texture_base = (outaddr - 0x400000) * 2;
+    /* What each half of VRAM holds */
+    half = outaddr - 0x400000;
 
     /* With a single vertex buffer, only set 0's TA structures are ever used,
        so set 1's copy at 0x400000 is wasted, and since textures start at the
@@ -400,15 +400,20 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
             }
         }
 
-        assert_msg(half0 <= 0x400000 && half1 <= 0x400000,
-                   "PVR buffers do not fit in VRAM");
-
         /* Set 1 is never used in this mode; keep it a copy of set 0 */
         pvr_state.ta_buffers[1] = pvr_state.ta_buffers[0];
 
-        /* Texture ram starts above the fuller of the two halves */
-        pvr_state.texture_base = (half0 > half1 ? half0 : half1) * 2;
+        /* The fuller of the two halves counts */
+        half = half0 > half1 ? half0 : half1;
     }
+
+    /* The buffers may take more than there is, with many list groups or
+       large bins in particular. */
+    if(half > 0x400000)
+        return -1;
+
+    /* Texture ram is whatever is left */
+    pvr_state.texture_base = half * 2;
 
 #if 0
     dbglog(DBG_KDEBUG, "pvr: initialized PVR buffers:\n");
@@ -439,4 +444,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
     dbglog(DBG_KDEBUG, "Free texture memory: %ld bytes\n",
            0x800000 - pvr_state.texture_base);
 #endif  /* !NDEBUG */
+
+    return 0;
 }

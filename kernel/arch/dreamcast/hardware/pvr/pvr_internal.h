@@ -277,8 +277,9 @@ typedef struct pvr_bkg_poly {
 
 /**** pvr_buffers.c ***************************************************/
 
-/* Initialize buffers for TA/ISP/TSP usage */
-void pvr_allocate_buffers(const pvr_init_params_t *params);
+/* Initialize buffers for TA/ISP/TSP usage. Returns -1 if they don't fit in
+   VRAM. */
+int pvr_allocate_buffers(const pvr_init_params_t *params);
 
 /* Done interrupts list `list` raises up to the end of group `group`: one
    per group from 0 to `group` that has the list. */

@@ -774,6 +774,11 @@ typedef struct {
 
 /** \brief   Maximum value of pvr_init_params_t::list_group_count.
     \ingroup pvr_init
+
+    This is an upper bound, not a value to ask for: every list group takes
+    video memory for its bins and its region array entries, and a group that
+    a scene doesn't use is still submitted empty, which takes time each frame.
+    pvr_init() fails if the buffers don't fit in video memory.
 */
 #define PVR_MAX_LIST_GROUPS 32
 
@@ -800,8 +805,9 @@ static const pvr_init_params_t pvr_default_params = {
 
     \param  params          The set of parameters to initialize with
     \retval 0               On success
-    \retval -1              If the PVR has already been initialized or the video
-                            mode active is not suitable for 3D
+    \retval -1              If the PVR has already been initialized, the video
+                            mode active is not suitable for 3D, or the buffers
+                            asked for don't fit in video memory
 */
 int pvr_init(const pvr_init_params_t *params);
 

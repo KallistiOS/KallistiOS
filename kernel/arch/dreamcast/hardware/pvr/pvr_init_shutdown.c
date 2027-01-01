@@ -117,7 +117,12 @@ int pvr_init(const pvr_init_params_t *params) {
                              GENMASK(pvr_state.group_count - 1, 0) : 0;
 
     /* Everything's clear, do the initial buffer pointer setup */
-    pvr_allocate_buffers(params);
+    if(pvr_allocate_buffers(params) < 0) {
+        dbglog(DBG_ERROR, "pvr: the buffers don't fit in VRAM (%d list "
+               "group%s)\n", pvr_state.group_count,
+               pvr_state.group_count > 1 ? "s" : "");
+        return -1;
+    }
 
     /* Initialize tile matrices */
     pvr_init_tile_matrices();
