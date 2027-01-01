@@ -12,6 +12,7 @@
 #include <dc/video.h>
 #include <kos/regfield.h>
 
+#include <string.h>
 #include "pvr_internal.h"
 
 /*
@@ -236,6 +237,8 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
     opb_total_size = 0;
     opb_group_max = 0;
     pvr_state.lists_enabled = 0;
+    memset((void *)pvr_state.lists_done_target, 0,
+           sizeof(pvr_state.lists_done_target));
 
     for(g = 0; g < pvr_state.group_count; g++) {
         const int *sizes = params->opb_sizes;
@@ -277,6 +280,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
             if(sconst > 0) {
                 pvr_state.group_lists[g] |= BIT(i);
                 pvr_state.group_reg_mask[g] |= sconst << (4 * i);
+                pvr_state.lists_done_target[i]++;
             }
         }
 
