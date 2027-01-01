@@ -181,7 +181,7 @@ void pvr_sync_reg_buffer(void) {
 
     /* Misc config parameters */
     PVR_SET(PVR_TILEMAT_CFG,        pvr_state.tsize_const);     /* Tile count: (H/32-1) << 16 | (W/32-1) */
-    PVR_SET(PVR_OPB_CFG,            pvr_state.list_reg_mask);   /* List enables */
+    PVR_SET(PVR_OPB_CFG,            pvr_state.group_reg_mask[0]);   /* List enables */
     PVR_SET(PVR_TA_INIT,            PVR_TA_INIT_GO);            /* Confirm settings */
     (void)PVR_GET(PVR_TA_INIT);
 

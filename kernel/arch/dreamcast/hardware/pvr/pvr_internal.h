@@ -119,7 +119,6 @@
 typedef struct {
     uint32_t  vertex, vertex_size;            /* Vertex buffer */
     uint32_t  opb, opb_size;                  /* Object pointer buffers, size */
-    uint32_t  opb_addresses[PVR_OPB_COUNT];        /* Object pointer buffers (of each type) */
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
     uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets of the largest list group */
@@ -148,9 +147,7 @@ typedef struct {
 
     // General configuration
     uint32_t  lists_enabled;            // opb_completed's value when we're ready to render
-    uint32_t  list_reg_mask;            // Active lists register mask
     int       dma_mode;                 // 1 if we are using DMA to transfer vertices
-    int       opb_size[PVR_OPB_COUNT];  // opb size flags
 
     // Pipeline state
     int     ram_target;                 // RAM buffer we're writing into

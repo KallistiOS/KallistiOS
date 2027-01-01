@@ -28,8 +28,6 @@
 #define BYTES_TO_WORDS(x) ((x) >> 2)
 #define WORDS_TO_BYTES(x) ((x) << 2)
 
-#define LIST_ENABLED(i) (pvr_state.lists_enabled & BIT(i))
-
 /* Control word flags of group g's region array entries. */
 static uint32_t pvr_group_flags(int g) {
     uint32_t flags = 0;
@@ -199,8 +197,8 @@ whichever half has more room.
 void pvr_allocate_buffers(const pvr_init_params_t *params) {
     volatile pvr_ta_buffers_t   *buf;
     volatile pvr_frame_buffers_t    *fbuf;
-    int i, j, g;
-    uint32_t  outaddr, sconst, opb_size_accum, opb_total_size, opb_group_max;
+    int i, g;
+    uint32_t  outaddr, sconst, opb_total_size, opb_group_max;
 
     /* Set screen sizes; pvr_init has ensured that we have a valid mode
        and all that by now, so we can freely dig into the vid_mode
@@ -289,12 +287,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
             opb_group_max = group_size;
     }
 
-    /* The first group's settings are the ones a new scene starts with */
-    pvr_state.list_reg_mask = pvr_state.group_reg_mask[0];
-
-    for(i = 0; i < PVR_OPB_COUNT; i++)
-        pvr_state.opb_size[i] = pvr_state.group_bin_size[0][i];
-
     /* Initialize each buffer set */
     for(i = 0; i < 2; i++) {
         /* Frame 0 goes at 0, Frame 1 goes at 0x400000 (half way) */
@@ -325,13 +317,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         buf->opb_overflow_count = params->opb_overflow_count;
         buf->opb_overflow_size = opb_group_max * buf->opb_overflow_count;
         outaddr += buf->opb_size + buf->opb_overflow_size;
-
-        /* Set up the opb pointers to each section of the first group */
-        opb_size_accum = 0;
-        for(j = 0; j < PVR_OPB_COUNT; j++) {
-            buf->opb_addresses[j] = buf->opb + opb_size_accum;
-            opb_size_accum += pvr_state.opb_size[j] * pvr_state.tw * pvr_state.th;
-        }
 
         /* N-byte align */
         outaddr = __align_up(outaddr, 128);
@@ -376,8 +361,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         /* Half 1: move the OPBs and tile matrix up from half 0 */
         delta = 0x400000 - buf->opb;
         buf->opb += delta;
-        for(j = 0; j < PVR_OPB_COUNT; j++)
-            buf->opb_addresses[j] += delta;
         buf->tile_matrix += delta;
         half1 = __align_up(buf->tile_matrix + buf->tile_matrix_size, 128) - 0x400000;
 
@@ -424,7 +407,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         dbglog(DBG_KDEBUG, "  frame/frame_size: %08lx/%08lx\n", fbuf->frame, fbuf->frame_size);
     }
 
-    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.list_reg_mask);
+    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.group_reg_mask[0]);
     dbglog(DBG_KDEBUG, "  w/h = %d/%d, tw/th = %d/%d\n", pvr_state.w, pvr_state.h,
            pvr_state.tw, pvr_state.th);
     dbglog(DBG_KDEBUG, "  zclip %08lx\n", *((uint32_t *)&pvr_state.zclip));
