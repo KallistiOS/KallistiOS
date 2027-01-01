@@ -192,6 +192,15 @@ int pvr_list_begin(pvr_list_t list) {
         return -1;
     }
 
+    if(pvr_state.group_count > 1) {
+        /* The list must have bins in the current group */
+        if(!(pvr_state.group_lists[pvr_state.group_cur] & BIT(list))) {
+            dbglog(DBG_WARNING, "pvr_list_begin: list %d has no bins in "
+                   "list group %d\n", list, pvr_state.group_cur);
+            return -1;
+        }
+    }
+
     /* If we already had a list open, close it first */
     if(pvr_state.list_reg_open != PVR_LIST_NONE && pvr_state.list_reg_open != list)
         pvr_list_finish();
