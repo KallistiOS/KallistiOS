@@ -35,7 +35,7 @@
    a small buffer space. */
 static void pvr_init_tile_matrix(int which, bool presort) {
     volatile pvr_ta_buffers_t   *buf;
-    int     x, y, tn;
+    int     x, y, i, tn;
     uint32_t      *vr;  /* Note: We're working in 4-byte pointer maths in this function */
     volatile int    *opb_sizes;
 
@@ -88,20 +88,15 @@ static void pvr_init_tile_matrix(int which, bool presort) {
             vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x)
                     | (presort ? PVR_RA_PRESORT : 0);
 
-            /* Opaque poly buffer */
-            vr[1] = LIST_ENABLED(0) ? buf->opb_addresses[0] + (opb_sizes[0] * tn) : PVR_RA_LIST_EMPTY;
+            /* Opaque poly, opaque volume mod, translucent poly,
+               translucent volume mod and punch-thru poly buffers */
+            for(i = 0; i < PVR_OPB_COUNT; i++) {
+                if(LIST_ENABLED(i))
+                    vr[1 + i] = buf->opb_addresses[i] + (opb_sizes[i] * tn);
+                else
+                    vr[1 + i] = PVR_RA_LIST_EMPTY;
+            }
 
-            /* Opaque volume mod buffer */
-            vr[2] = LIST_ENABLED(1) ? buf->opb_addresses[1] + (opb_sizes[1] * tn) : PVR_RA_LIST_EMPTY;
-
-            /* Translucent poly buffer */
-            vr[3] = LIST_ENABLED(2) ? buf->opb_addresses[2] + (opb_sizes[2] * tn) : PVR_RA_LIST_EMPTY;
-
-            /* Translucent volume mod buffer */
-            vr[4] = LIST_ENABLED(3) ? buf->opb_addresses[3] + (opb_sizes[3] * tn) : PVR_RA_LIST_EMPTY;
-
-            /* Punch-thru poly buffer */
-            vr[5] = LIST_ENABLED(4) ? buf->opb_addresses[4] + (opb_sizes[4] * tn) : PVR_RA_LIST_EMPTY;
             vr += PVR_RA_ENTRY_WORDS;
         }
     }
