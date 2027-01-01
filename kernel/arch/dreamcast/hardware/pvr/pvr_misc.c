@@ -187,7 +187,7 @@ void pvr_sync_reg_buffer(void) {
 
     /* The OPB's real end, now that the position is at its init. The TA
        reads the end as it goes, so this needs no second PVR_TA_INIT. */
-    PVR_SET(PVR_TA_OPB_END,         buf->opb + buf->opb_size * (1 + buf->opb_overflow_count));
+    PVR_SET(PVR_TA_OPB_END,         buf->opb + buf->opb_size + buf->opb_overflow_size);
 
 #if 0
     printf("== SYNC REG BUFFER:\n");

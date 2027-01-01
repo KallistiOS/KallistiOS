@@ -122,6 +122,7 @@ typedef struct {
     uint32_t  opb_addresses[PVR_OPB_COUNT];        /* Object pointer buffers (of each type) */
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
+    uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets */
     uint32_t  tile_matrix_key;                /* Settings (presort mode) the tile matrix was written with */
 } pvr_ta_buffers_t;
 
