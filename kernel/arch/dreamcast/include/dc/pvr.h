@@ -1154,6 +1154,114 @@ int pvr_scene_finish(void);
     pvr_list_continue() closes the current group and starts the next through
     TA list continuation, after which every list type can be opened again.
 
+    The PVR is started once per scene. It renders each 32x32 tile once per
+    group, in group order, before moving on to the next tile:
+
+    - The first group starts like a scene without continuation: depth
+      cleared, background plane drawn.
+    - Each later group keeps the depth buffer and the colour left in the tile
+      by the earlier groups, and its polygons are depth-tested against them.
+    - Each group sorts its own translucent list, autosorted or presorted (see
+      pvr_set_group_presort()). Sorting never crosses a group boundary: all of
+      a later group's polygons, opaque ones included, are drawn after all of
+      an earlier group's polygons.
+    - A later group's opaque polygons are shaded on their own pixels only:
+      the colour left by the earlier groups, translucent blending included,
+      stays everywhere else in the tile.
+    - Modifier volumes act within their group: a volume shadows only the
+      polygons of its own group, and doesn't affect later groups.
+    - An autosorted translucent list leaves its polygons' depth in the depth
+      buffer, whatever their depth write setting: later groups are depth
+      tested against them. A presorted list follows the depth write setting.
+      So a group whose translucent polygons must not hide what later groups
+      draw (a decal or shadow drawn without depth write) has to be presorted.
+
+    This allows, for example, opaque geometry drawn after translucent geometry
+    (keeping the opaque list's deferred shading), presorted and autosorted
+    translucency in one frame, or a layer with its own depth range: a
+    full-screen polygon at the end of a group, with depth compare "always",
+    depth write on and a far depth, resets the depth buffer and keeps the
+    colour.
+
+    A renderer that must keep the order its polygons come in (a translucent
+    polygon sent before an opaque one has to stay under it) can do so without
+    vertex buffers. It sends the opaque polygons to the open opaque list as
+    they come and sets the translucent and punch-through ones aside. When
+    enough are set aside, it closes the opaque list, sends them in the
+    group's translucent and punch-through lists and calls
+    pvr_list_continue(): the opaque list can be opened again, and the
+    polygons it gets from then on are drawn after the ones just sent.
+
+    \code
+    pvr_scene_begin();
+
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    // opaque polygons, as they come
+    pvr_list_finish();
+
+    pvr_list_begin(PVR_LIST_TR_POLY);
+    // the translucent polygons set aside so far
+    pvr_list_finish();
+
+    pvr_list_continue();
+
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    // more opaque polygons, drawn after the translucent ones above
+    pvr_list_finish();
+
+    pvr_scene_finish();
+    \endcode
+
+    A scene can do this list_group_count - 1 times; what is set aside after
+    that has to wait for the end of the scene. To keep the order within a
+    translucent list too, presort it (pvr_set_group_presort()).
+
+    The tile is written out to the frame buffer (or texture) only after its
+    last group. If a scene calls pvr_list_continue() fewer than
+    list_group_count - 1 times, pvr_scene_finish() submits the remaining groups
+    empty. Render-to-texture scenes (pvr_scene_begin_rtt()) work with groups
+    the same way.
+
+    Each group can have its own bin sizes (pvr_init_params_t::list_groups),
+    including lists that only some groups use.
+
+    With vertex DMA, pvr_list_continue() sends the group's lists that have a
+    vertex buffer (pvr_set_vertbuf()) to the TA by DMA, all in one go, and
+    returns once the DMA has started: the next group can be collected, or
+    anything else done, while it runs. Lists with and without a vertex
+    buffer can be mixed in a group. The next list submitted directly, and the
+    next pvr_list_continue() or pvr_scene_finish(), wait for the group to
+    reach the TA first.
+
+    How it works: the region array (tile matrix) holds list_group_count
+    consecutive entries per tile. Bit 30 of an entry's control word keeps
+    the depth and colour from the previous entry (no depth clear, no
+    background plane), bit 29 presorts its translucent list, and bit 28
+    keeps the tile on chip after the entry. Between groups, the list-done
+    interrupts of the finished group point TA_OL_BASE at the next group's
+    object pointer bins, set the group's bin sizes (TA_ALLOC_CTRL) and write
+    TA_LIST_CONT; overflow bins are shared by all groups. A scene without
+    list groups takes the same path, as a scene of one group.
+
+    Measured on hardware, with and without FSAA:
+    - Bit 28 = 1 means "don't write the tile out". KOS sets it on every entry
+      of a tile but the last. Cleared on every entry, the picture is still
+      right, but a two-group 640x480 frame took 11.8 ms instead of 3.7 ms
+      (23.5 ms instead of 7.0 ms with FSAA). Set on a tile's last entry
+      too, the tile is not written out; on the array's last entry, the
+      render never finishes (no render-done interrupt).
+    - TA_OL_BASE must move: without it, the next group's object lists
+      overwrite the earlier group's first bins and its geometry is lost.
+    - Waiting for the list-done interrupts before TA_LIST_CONT was not
+      needed in the test (1500 frames of a heavy group, TA_LIST_CONT written
+      while the TA was still binning, no difference). KOS writes it from
+      those interrupts anyway: after a group of 400 large polygons, the next
+      list submitted directly waited 20 us for it (25 us with FSAA).
+    - Bit 30 = 0 on a later entry doesn't only clear the depth: the tile
+      starts over from the background plane, and everything the earlier
+      groups drew in it is lost. So there's no depth-only clear between
+      groups; use the full-screen polygon described above.
+
     @{
 */
 
