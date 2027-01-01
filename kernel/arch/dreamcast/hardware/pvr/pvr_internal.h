@@ -313,6 +313,11 @@ void pvr_sync_tile_matrix(int which);
 
 /**** pvr_misc.c ******************************************************/
 
+/* Move the TA on to list group `group` of the scene being registered: its
+   first OPBs and bin sizes, then TA_LIST_CONT. The previous group's lists
+   must all be done. */
+void pvr_ta_continue_group(int group);
+
 /* What event is happening (for pvr_sync_stats)? */
 #define PVR_SYNC_VBLANK     1   /* VBlank IRQ */
 #define PVR_SYNC_BUFSTART   2   /* DMA buffer fill started */
