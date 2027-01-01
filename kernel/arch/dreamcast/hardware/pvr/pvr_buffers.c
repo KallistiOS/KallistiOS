@@ -12,6 +12,7 @@
 #include <dc/video.h>
 #include <kos/regfield.h>
 
+#include <string.h>
 #include "pvr_internal.h"
 
 /*
@@ -28,29 +29,40 @@
 #define BYTES_TO_WORDS(x) ((x) >> 2)
 #define WORDS_TO_BYTES(x) ((x) << 2)
 
-#define LIST_ENABLED(i) (pvr_state.lists_enabled & BIT(i))
+/* Control word flags of group g's region array entries. */
+static uint32_t pvr_group_flags(int g) {
+    uint32_t flags = 0;
 
-#define PVR_TILE_MATRIX_HEADER_SIZE 0x48
+    if(pvr_state.group_presort & BIT(g))
+        flags |= PVR_RA_PRESORT;
 
+    /* Every group after the first keeps the depth and colour of the tile, and
+       every group before the last keeps the tile on chip. */
+    if(g > 0)
+        flags |= PVR_RA_ZKEEP;
+
+    if(g < pvr_state.group_count - 1)
+        flags |= PVR_RA_NO_WRITEOUT;
+
+    return flags;
+}
+
+/* What a tile matrix's contents depend on, apart from the buffer layout. */
+static uint32_t pvr_tile_matrix_key(void) {
+    return pvr_state.group_presort;
+}
 
 /* Fill Tile Matrix buffers. This function takes a base address and sets up
    the rendering structures there. Each tile of the screen (32x32) receives
-   a small buffer space. */
-static void pvr_init_tile_matrix(int which, bool presort) {
+   a small buffer space, once per list group. */
+static void pvr_init_tile_matrix(int which) {
     volatile pvr_ta_buffers_t   *buf;
-    int     x, y, tn;
+    int     x, y, g, i, tn;
     uint32_t      *vr;  /* Note: We're working in 4-byte pointer maths in this function */
-    volatile int    *opb_sizes;
-    //uint32_t      matbase, opbbase;
+    uint32_t      opb;
 
     vr = (uint32_t *)PVR_RAM_BASE;
     buf = pvr_state.ta_buffers + which;
-    opb_sizes = pvr_state.opb_size;
-
-#if 0
-    matbase = buf->tile_matrix;
-    opbbase = buf->opb;
-#endif
 
     /*
         FIXME? Is this header necessary? If we're moving the tilematrix
@@ -64,23 +76,13 @@ static void pvr_init_tile_matrix(int which, bool presort) {
         * vr++ = 0;
 
     /* Initial init tile */
-    vr[0] = 0x10000000;
-    vr[1] = 0x80000000;
-    vr[2] = 0x80000000;
-    vr[3] = 0x80000000;
-    vr[4] = 0x80000000;
-    vr[5] = 0x80000000;
-    vr += 6;
-
-    /* Now the main tile matrix */
-#if 0
-    dbglog(DBG_KDEBUG, "  Using poly buffers %08lx/%08lx/%08lx/%08lx/%08lx\r\n",
-           buf->opb_type[0],
-           buf->opb_type[1],
-           buf->opb_type[2],
-           buf->opb_type[3],
-           buf->opb_type[4]);
-#endif  /* !NDEBUG */
+    vr[0] = PVR_RA_NO_WRITEOUT;
+    vr[1] = PVR_RA_LIST_EMPTY;
+    vr[2] = PVR_RA_LIST_EMPTY;
+    vr[3] = PVR_RA_LIST_EMPTY;
+    vr[4] = PVR_RA_LIST_EMPTY;
+    vr[5] = PVR_RA_LIST_EMPTY;
+    vr += PVR_RA_ENTRY_WORDS;
 
     /*
         This sets up the addresses for each list, for each tile in the
@@ -96,64 +98,103 @@ static void pvr_init_tile_matrix(int which, bool presort) {
         the first half of VRAM and the rest in the second half (see
         pvr_allocate_buffers).
 
-        This is the tile matrix setup.
+        This is the tile matrix setup. A tile has one entry per list group,
+        in group order. Each group has its own first object pointer blocks,
+        one group after the other, each list's blocks after the previous
+        list's.
     */
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
             tn = (pvr_state.tw * y) + x;
 
-            /* Control word */
-            vr[0] = (y << 8) | (x << 2) | (presort << 29);
+            for(g = 0; g < pvr_state.group_count; g++) {
+                /* Control word */
+                vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x) | pvr_group_flags(g);
 
-            /* Opaque poly buffer */
-            vr[1] = LIST_ENABLED(0) ? buf->opb_addresses[0] + (opb_sizes[0] * tn) : 0x80000000;
+                /* Opaque poly, opaque volume mod, translucent poly,
+                   translucent volume mod and punch-thru poly buffers */
+                opb = buf->opb + pvr_state.groups[g].opb;
 
-            /* Opaque volume mod buffer */
-            vr[2] = LIST_ENABLED(1) ? buf->opb_addresses[1] + (opb_sizes[1] * tn) : 0x80000000;
+                for(i = 0; i < PVR_OPB_COUNT; i++) {
+                    if(pvr_state.groups[g].lists & BIT(i)) {
+                        vr[1 + i] = opb + (pvr_state.groups[g].bin_size[i] * tn);
+                        opb += pvr_state.groups[g].bin_size[i] * pvr_state.tw * pvr_state.th;
+                    }
+                    else {
+                        vr[1 + i] = PVR_RA_LIST_EMPTY;
+                    }
+                }
 
-            /* Translucent poly buffer */
-            vr[3] = LIST_ENABLED(2) ? buf->opb_addresses[2] + (opb_sizes[2] * tn) : 0x80000000;
-
-            /* Translucent volume mod buffer */
-            vr[4] = LIST_ENABLED(3) ? buf->opb_addresses[3] + (opb_sizes[3] * tn) : 0x80000000;
-
-            /* Punch-thru poly buffer */
-            vr[5] = LIST_ENABLED(4) ? buf->opb_addresses[4] + (opb_sizes[4] * tn) : 0x80000000;
-            vr += 6;
+                vr += PVR_RA_ENTRY_WORDS;
+            }
         }
     }
 
-    vr[-6] |= BIT(31);
+    vr[-PVR_RA_ENTRY_WORDS] |= PVR_RA_LAST;
+
+    buf->tile_matrix_key = pvr_tile_matrix_key();
 }
 
 /* Fill all tile matrices */
-void pvr_init_tile_matrices(bool presort) {
+void pvr_init_tile_matrices(void) {
     int i;
 
     for(i = 0; i < 2; i++)
-        pvr_init_tile_matrix(i, presort);
+        pvr_init_tile_matrix(i);
 }
 
-void pvr_set_presort_mode(bool presort) {
-    uint32_t tile_matrix;
+/* Rewrite the control words of the given TA buffer's tile matrix */
+static void pvr_write_tile_matrix_flags(int which) {
+    volatile pvr_ta_buffers_t *buf = pvr_state.ta_buffers + which;
     uint32_t *vr;
-    int x, y;
+    int x, y, g;
 
-    if(__predict_false(!pvr_state.vbuf_doublebuf))
-	    pvr_wait_render_done();
-
-    tile_matrix = pvr_state.ta_buffers[pvr_state.ta_target].tile_matrix;
-    vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(tile_matrix) + 6;
+    /* Skip the dummy entry */
+    vr = (uint32_t *)PVR_RAM_BASE + BYTES_TO_WORDS(buf->tile_matrix) + PVR_RA_ENTRY_WORDS;
 
     for(x = 0; x < pvr_state.tw; x++) {
         for(y = 0; y < pvr_state.th; y++) {
-            vr[0] = (y << 8) | (x << 2) | (presort << 29);
-            vr += 6;
+            for(g = 0; g < pvr_state.group_count; g++) {
+                vr[0] = PVR_RA_TILE_Y(y) | PVR_RA_TILE_X(x) | pvr_group_flags(g);
+                vr += PVR_RA_ENTRY_WORDS;
+            }
         }
     }
 
-    vr[-6] |= BIT(31);
+    vr[-PVR_RA_ENTRY_WORDS] |= PVR_RA_LAST;
+
+    buf->tile_matrix_key = pvr_tile_matrix_key();
+}
+
+void pvr_sync_tile_matrix(int which) {
+    if(pvr_state.ta_buffers[which].tile_matrix_key != pvr_tile_matrix_key())
+        pvr_write_tile_matrix_flags(which);
+}
+
+void pvr_set_presort_mode(bool presort) {
+    if(__predict_false(!pvr_state.vbuf_doublebuf))
+        pvr_wait_render_done();
+
+    pvr_state.group_presort = presort ? GENMASK(pvr_state.group_count - 1, 0) : 0;
+    pvr_write_tile_matrix_flags(pvr_state.ta_target);
+}
+
+int pvr_set_group_presort(int group, bool presort) {
+    if(group < 0 || group >= pvr_state.group_count)
+        return -1;
+
+    if(__predict_false(!pvr_state.vbuf_doublebuf))
+        pvr_wait_render_done();
+
+    if(presort)
+        pvr_state.group_presort |= BIT(group);
+    else
+        pvr_state.group_presort &= ~BIT(group);
+
+    pvr_write_tile_matrix_flags(pvr_state.ta_target);
+
+    return 0;
 }
 
 
@@ -171,11 +212,11 @@ it is spread across both halves instead, and each frame buffer goes in
 whichever half has more room.
 
 */
-void pvr_allocate_buffers(const pvr_init_params_t *params) {
+int pvr_allocate_buffers(const pvr_init_params_t *params) {
     volatile pvr_ta_buffers_t   *buf;
     volatile pvr_frame_buffers_t    *fbuf;
-    int i, j;
-    uint32_t  outaddr, sconst, opb_size_accum, opb_total_size;
+    int i, g;
+    uint32_t  outaddr, sconst, opb_total_size, opb_group_max, half;
 
     /* Set screen sizes; pvr_init has ensured that we have a valid mode
        and all that by now, so we can freely dig into the vid_mode
@@ -209,48 +250,63 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
     pvr_state.pclip_y = (pvr_state.pclip_bottom << 16) | (pvr_state.pclip_top);
 
     /* Look at active lists and figure out how much to allocate
-       for each poly type */
+       for each poly type, in each list group */
     opb_total_size = 0;
+    opb_group_max = 0;
+    pvr_state.lists_enabled = 0;
+    memset((void *)pvr_state.lists_done_target, 0,
+           sizeof(pvr_state.lists_done_target));
 
-    /* Previously, we specified BIT(20) to say that the OPB grows "down" when
-       the TA needs more than one. To make it grow "up" instead (increasing addresses),
-       we set 0 as the default value.
-     */
-#if 0
-    pvr_state.list_reg_mask = BIT(20);
-#else
-    pvr_state.list_reg_mask = 0;
-#endif
+    for(g = 0; g < pvr_state.group_count; g++) {
+        const int *sizes = params->list_groups ?
+                           params->list_groups[g].opb_sizes : params->opb_sizes;
+        uint32_t group_size = 0;
 
-    for(i = 0; i < PVR_OPB_COUNT; i++) {
-        pvr_state.opb_size[i] = WORDS_TO_BYTES(params->opb_sizes[i]);   /* in bytes */
+        /* Previously, we specified BIT(20) to say that the OPB grows "down"
+           when the TA needs more than one. To make it grow "up" instead
+           (increasing addresses), we set 0 as the default value. */
+        pvr_state.groups[g].reg_mask = 0;
+        pvr_state.groups[g].lists = 0;
+        pvr_state.groups[g].opb = opb_total_size;
 
-        /* Calculate the total size of the OPBs for this list */
-        opb_total_size += pvr_state.opb_size[i] * pvr_state.tw * pvr_state.th;
+        for(i = 0; i < PVR_OPB_COUNT; i++) {
+            /* in bytes */
+            pvr_state.groups[g].bin_size[i] = WORDS_TO_BYTES(sizes[i]);
 
-        switch(params->opb_sizes[i]) {
-            case PVR_BINSIZE_0:
-                sconst = 0;
-                break;
-            case PVR_BINSIZE_8:
-                sconst = 1;
-                break;
-            case PVR_BINSIZE_16:
-                sconst = 2;
-                break;
-            case PVR_BINSIZE_32:
-                sconst = 3;
-                break;
-            default:
-                assert_msg(0, "invalid poly_buf_size");
-                sconst = 2;
-                break;
+            /* Calculate the total size of the OPBs for this list */
+            group_size += pvr_state.groups[g].bin_size[i] * pvr_state.tw * pvr_state.th;
+
+            switch(sizes[i]) {
+                case PVR_BINSIZE_0:
+                    sconst = 0;
+                    break;
+                case PVR_BINSIZE_8:
+                    sconst = 1;
+                    break;
+                case PVR_BINSIZE_16:
+                    sconst = 2;
+                    break;
+                case PVR_BINSIZE_32:
+                    sconst = 3;
+                    break;
+                default:
+                    assert_msg(0, "invalid poly_buf_size");
+                    sconst = 2;
+                    break;
+            }
+
+            if(sconst > 0) {
+                pvr_state.groups[g].lists |= BIT(i);
+                pvr_state.groups[g].reg_mask |= sconst << (4 * i);
+                pvr_state.lists_done_target[i]++;
+            }
         }
 
-        if(sconst > 0) {
-            pvr_state.lists_enabled |= BIT(i);
-            pvr_state.list_reg_mask |= sconst << (4 * i);
-        }
+        pvr_state.lists_enabled |= pvr_state.groups[g].lists;
+        opb_total_size += group_size;
+
+        if(group_size > opb_group_max)
+            opb_group_max = group_size;
     }
 
     /* Initialize each buffer set */
@@ -274,22 +330,15 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         /* N-byte align */
         outaddr = __align_up(outaddr, 128);
 
-        /* Object Pointer Blocks */
+        /* Object Pointer Blocks: the first OPBs of every list group, one
+           group after the other, then extra space for overflow (when one OPB
+           isn't big enough), shared by the groups and sized after the
+           largest. */
         buf->opb = outaddr;
         buf->opb_size = opb_total_size;
-
-        /* Allocate extra space for overflow (when one OPB isn't big enough) */
         buf->opb_overflow_count = params->opb_overflow_count;
-        outaddr += opb_total_size * (1 + buf->opb_overflow_count);
-
-        /* Set up the opb pointers to each section */
-        opb_size_accum = 0;
-        for(j = 0; j < PVR_OPB_COUNT; j++) {
-            buf->opb_addresses[j] = buf->opb + opb_size_accum;
-            opb_size_accum += pvr_state.opb_size[j] * pvr_state.tw * pvr_state.th;
-        }
-
-        assert(buf->opb_size == opb_size_accum);
+        buf->opb_overflow_size = opb_group_max * buf->opb_overflow_count;
+        outaddr += buf->opb_size + buf->opb_overflow_size;
 
         /* N-byte align */
         outaddr = __align_up(outaddr, 128);
@@ -299,7 +348,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
 
         /* Tile Matrix */
         buf->tile_matrix = outaddr;
-        buf->tile_matrix_size = WORDS_TO_BYTES(6 + 6 * pvr_state.tw * pvr_state.th);
+        buf->tile_matrix_size = WORDS_TO_BYTES(PVR_RA_ENTRY_WORDS * (1 + pvr_state.tw * pvr_state.th * pvr_state.group_count));
         outaddr += buf->tile_matrix_size;
 
         /* N-byte align */
@@ -314,8 +363,8 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         outaddr = __align_up(outaddr, 128);
     }
 
-    /* Texture ram is whatever is left */
-    pvr_state.texture_base = (outaddr - 0x400000) * 2;
+    /* What each half of VRAM holds */
+    half = outaddr - 0x400000;
 
     /* With a single vertex buffer, only set 0's TA structures are ever used,
        so set 1's copy at 0x400000 is wasted, and since textures start at the
@@ -334,8 +383,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         /* Half 1: move the OPBs and tile matrix up from half 0 */
         delta = 0x400000 - buf->opb;
         buf->opb += delta;
-        for(j = 0; j < PVR_OPB_COUNT; j++)
-            buf->opb_addresses[j] += delta;
         buf->tile_matrix += delta;
         half1 = __align_up(buf->tile_matrix + buf->tile_matrix_size, 128) - 0x400000;
 
@@ -353,15 +400,20 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
             }
         }
 
-        assert_msg(half0 <= 0x400000 && half1 <= 0x400000,
-                   "PVR buffers do not fit in VRAM");
-
         /* Set 1 is never used in this mode; keep it a copy of set 0 */
         pvr_state.ta_buffers[1] = pvr_state.ta_buffers[0];
 
-        /* Texture ram starts above the fuller of the two halves */
-        pvr_state.texture_base = (half0 > half1 ? half0 : half1) * 2;
+        /* The fuller of the two halves counts */
+        half = half0 > half1 ? half0 : half1;
     }
+
+    /* The buffers may take more than there is, with many list groups or
+       large bins in particular. */
+    if(half > 0x400000)
+        return -1;
+
+    /* Texture ram is whatever is left */
+    pvr_state.texture_base = half * 2;
 
 #if 0
     dbglog(DBG_KDEBUG, "pvr: initialized PVR buffers:\n");
@@ -382,7 +434,7 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
         dbglog(DBG_KDEBUG, "  frame/frame_size: %08lx/%08lx\n", fbuf->frame, fbuf->frame_size);
     }
 
-    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.list_reg_mask);
+    dbglog(DBG_KDEBUG, "  list_mask %08lx\n", pvr_state.groups[0].reg_mask);
     dbglog(DBG_KDEBUG, "  w/h = %d/%d, tw/th = %d/%d\n", pvr_state.w, pvr_state.h,
            pvr_state.tw, pvr_state.th);
     dbglog(DBG_KDEBUG, "  zclip %08lx\n", *((uint32_t *)&pvr_state.zclip));
@@ -392,4 +444,6 @@ void pvr_allocate_buffers(const pvr_init_params_t *params) {
     dbglog(DBG_KDEBUG, "Free texture memory: %ld bytes\n",
            0x800000 - pvr_state.texture_base);
 #endif  /* !NDEBUG */
+
+    return 0;
 }

@@ -7,6 +7,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <dc/pvr.h>
 #include <dc/video.h>
@@ -27,6 +28,16 @@
    buffer. This is equivalent to the old ta_init_defaults() for now. */
 int pvr_init_defaults(void) {
     return pvr_init(&pvr_default_params);
+}
+
+/* Free the list group state, if pvr_init() allocated it, and leave the
+   state with its own single group. */
+static void pvr_free_groups(void) {
+    if(pvr_state.groups != (pvr_group_t *)&pvr_state.group0)
+        free(pvr_state.groups);
+
+    pvr_state.groups = (pvr_group_t *)&pvr_state.group0;
+    pvr_state.group_count = 1;
 }
 
 /* Initialize the PVR chip to ready status, enabling the specified lists
@@ -56,6 +67,42 @@ int pvr_init(const pvr_init_params_t *params) {
         return -1;
     }
 
+    /* Check the list group count */
+    if(params->list_group_count < 0 ||
+       params->list_group_count > PVR_MAX_LIST_GROUPS) {
+        dbglog(DBG_ERROR, "pvr: list_group_count %d out of range (0 to %d)\n",
+               params->list_group_count, PVR_MAX_LIST_GROUPS);
+        return -1;
+    }
+
+    /* Check the bin sizes of each list group: valid sizes, at least one
+       list per group */
+    if(params->list_groups) {
+        int g, i, groups = params->list_group_count > 1 ?
+                           params->list_group_count : 1;
+
+        for(g = 0; g < groups; g++) {
+            const int *sizes = params->list_groups[g].opb_sizes;
+            int used = 0;
+
+            for(i = 0; i < PVR_OPB_COUNT; i++) {
+                if(sizes[i] != PVR_BINSIZE_0 && sizes[i] != PVR_BINSIZE_8 &&
+                   sizes[i] != PVR_BINSIZE_16 && sizes[i] != PVR_BINSIZE_32) {
+                    dbglog(DBG_ERROR, "pvr: list group %d: invalid bin size "
+                           "%d for list %d\n", g, sizes[i], i);
+                    return -1;
+                }
+
+                used |= sizes[i];
+            }
+
+            if(!used) {
+                dbglog(DBG_ERROR, "pvr: list group %d has no list\n", g);
+                return -1;
+            }
+        }
+    }
+
     /* Clear out video memory */
     vid_empty();
 
@@ -74,11 +121,38 @@ int pvr_init(const pvr_init_params_t *params) {
 
     pvr_state.vbuf_doublebuf = !params->vbuf_doublebuf_disabled;
 
+    /* List groups, and the translucent sort mode of each */
+    pvr_state.group_count = params->list_group_count > 1 ?
+                            params->list_group_count : 1;
+    pvr_state.group_presort = params->autosort_disabled ?
+                             GENMASK(pvr_state.group_count - 1, 0) : 0;
+
+    /* The state of each list group: only a scene in several groups needs
+       more than the one in pvr_state. */
+    if(pvr_state.group_count > 1) {
+        pvr_state.groups = calloc(pvr_state.group_count, sizeof(pvr_group_t));
+
+        if(!pvr_state.groups) {
+            dbglog(DBG_ERROR, "pvr: out of memory for %d list groups\n",
+                   pvr_state.group_count);
+            return -1;
+        }
+    }
+    else {
+        pvr_state.groups = (pvr_group_t *)&pvr_state.group0;
+    }
+
     /* Everything's clear, do the initial buffer pointer setup */
-    pvr_allocate_buffers(params);
+    if(pvr_allocate_buffers(params) < 0) {
+        dbglog(DBG_ERROR, "pvr: the buffers don't fit in VRAM (%d list "
+               "group%s)\n", pvr_state.group_count,
+               pvr_state.group_count > 1 ? "s" : "");
+        pvr_free_groups();
+        return -1;
+    }
 
     /* Initialize tile matrices */
-    pvr_init_tile_matrices(!!params->autosort_disabled);
+    pvr_init_tile_matrices();
 
     pvr_state.list_reg_open = PVR_LIST_NONE;
 
@@ -222,6 +296,9 @@ int pvr_shutdown(void) {
 
     /* Destroy the mutex */
     sem_destroy((semaphore_t *)&pvr_state.dma_lock);
+
+    /* The interrupt handlers are gone: nothing reads the list groups now */
+    pvr_free_groups();
 
     /* Clear video memory */
     vid_empty();

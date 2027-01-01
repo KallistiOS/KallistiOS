@@ -119,9 +119,10 @@
 typedef struct {
     uint32_t  vertex, vertex_size;            /* Vertex buffer */
     uint32_t  opb, opb_size;                  /* Object pointer buffers, size */
-    uint32_t  opb_addresses[PVR_OPB_COUNT];        /* Object pointer buffers (of each type) */
     uint32_t  tile_matrix, tile_matrix_size;  /* Tile matrix, size */
     uint32_t  opb_overflow_count;             /* Extra OPB space after opb_size for TA overflow */
+    uint32_t  opb_overflow_size;              /* Size of that space: opb_overflow_count OPB sets of the largest list group */
+    uint32_t  tile_matrix_key;                /* Settings (group presort mask) the tile matrix was written with */
 } pvr_ta_buffers_t;
 
 // DMA buffers structure: we have two sets of these
@@ -137,6 +138,14 @@ typedef struct {
     uint32_t  frame, frame_size;      // Output frame buffer, size
 } pvr_frame_buffers_t;
 
+/* What the driver keeps for each list group. */
+typedef struct {
+    uint32_t  lists;                    // (1 << idx) for each list the group has bins for
+    uint32_t  reg_mask;                 // TA_ALLOC_CTRL value of the group
+    uint32_t  opb;                      // Offset of the group's first OPBs from the OPB area
+    uint32_t  bin_size[PVR_OPB_COUNT];  // Bin size of each list, in bytes
+} pvr_group_t;
+
 /* PVR status structure; not only will this hold status information,
    but it will also server as the wait object for the frame-complete
    genwaits. */
@@ -146,9 +155,7 @@ typedef struct {
 
     // General configuration
     uint32_t  lists_enabled;            // opb_completed's value when we're ready to render
-    uint32_t  list_reg_mask;            // Active lists register mask
     int       dma_mode;                 // 1 if we are using DMA to transfer vertices
-    int       opb_size[PVR_OPB_COUNT];  // opb size flags
 
     // Pipeline state
     int     ram_target;                 // RAM buffer we're writing into
@@ -161,9 +168,25 @@ typedef struct {
     pvr_list_t  list_reg_open;          // Which list is open for registration, if any? (non-DMA only)
     uint32_t  lists_closed;             // (1 << idx) for each list which the SH4 has lost interest in
     uint32_t  lists_transferred;        // (1 << idx) for each list which has completely transferred to the TA
-    uint32_t  lists_dmaed;              // (1 << idx) for each list which has been DMA'd (DMA mode only)
+    uint32_t  lists_to_dma;             // (1 << idx) for each list the running vertex DMA has yet to send (DMA mode only)
+    int       dma_target;               // RAM buffer the running vertex DMA sends from
+    uint32_t  dma_sent[PVR_OPB_COUNT];  // How much of each list's RAM buffer (the one being filled) the vertex DMA was given
+    uint32_t  dma_start[PVR_OPB_COUNT]; // Part of each list's RAM buffer the running vertex DMA sends
+    uint32_t  dma_end[PVR_OPB_COUNT];
+    uint8_t   lists_done[PVR_OPB_COUNT];// Done interrupts received for each list in this scene (one per group)
 
-    semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture)
+    // List continuation state
+    int       group_count;               // List groups per scene (>= 1)
+    int       group_cur;                 // Group being submitted
+    int       group_next;                // Group the TA moves on to after the one being sent, or 0 after a scene's last
+    int       group_fed;                 // >0 once the TA has been given every list of the group being sent
+    int       group_sync;                // >0 if a group was sent and not waited for (pvr_group_sync())
+    uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
+    pvr_group_t  *groups;                // group_count of them: group0, or allocated by pvr_init()
+    pvr_group_t  group0;                 // The group of a scene without list continuation
+    uint8_t   lists_done_target[PVR_OPB_COUNT];      // Done interrupts expected per scene for each list (groups using it)
+
+    semaphore_t         dma_lock;       // Locked if a DMA is in progress (vertex or texture), or a list group being sent
     int     ta_checked_ready;           // >0 if the TA has been checked to be ready for the new scene
     int     ta_busy;                    // >0 if a scene is ongoing and the TA hasn't signaled completion
     int     render_busy;                // >0 if a render is in progress
@@ -260,14 +283,61 @@ typedef struct pvr_bkg_poly {
 
 /**** pvr_buffers.c ***************************************************/
 
-/* Initialize buffers for TA/ISP/TSP usage */
-void pvr_allocate_buffers(const pvr_init_params_t *params);
+/* Initialize buffers for TA/ISP/TSP usage. Returns -1 if they don't fit in
+   VRAM. */
+int pvr_allocate_buffers(const pvr_init_params_t *params);
+
+/* Done interrupts list `list` raises up to the end of group `group`: one
+   per group from 0 to `group` that has the list. */
+static inline int pvr_lists_done_by(int group, int list) {
+    int g, n = 0;
+
+    for(g = 0; g <= group; g++)
+        n += !!(pvr_state.groups[g].lists & BIT(list));
+
+    return n;
+}
 
 /* Fill the tile matrices (after it's initialized) */
-void pvr_init_tile_matrices(bool presort);
+void pvr_init_tile_matrices(void);
+
+/* Rewrite a TA buffer's tile matrix if it doesn't match the current settings
+   (sort mode of each group). */
+void pvr_sync_tile_matrix(int which);
+
+/* The region array (RA), called the tile matrix in KOS: a zero header of
+   PVR_TILE_MATRIX_HEADER_SIZE bytes, a dummy entry, then the entries of the
+   tiles. Each entry is six words: a control word and the addresses of the
+   tile's first object pointer block for the OP, OP modifier, TR, TR
+   modifier and PT lists, in that order. A list address with bit 31 set
+   (PVR_RA_LIST_EMPTY) means an empty list.
+
+   A tile can have several entries, one after the other: the PVR renders the
+   tile once for each. KOS writes one per list group. */
+
+#define PVR_TILE_MATRIX_HEADER_SIZE 0x48
+
+#define PVR_RA_ENTRY_WORDS  6           /* Words per region array entry */
+
+#define PVR_RA_LAST         BIT(31)     /* Last entry of the array */
+#define PVR_RA_ZKEEP        BIT(30)     /* Keep depth (and colour) from the previous entry */
+#define PVR_RA_PRESORT      BIT(29)     /* Presort the TR list of this entry */
+#define PVR_RA_NO_WRITEOUT  BIT(28)     /* Don't write the tile out after this entry.
+                                           On a tile's last entry the tile is
+                                           never written; on the array's last
+                                           entry the render never finishes. */
+#define PVR_RA_TILE_Y(y)    ((uint32_t)(y) << 8)
+#define PVR_RA_TILE_X(x)    ((uint32_t)(x) << 2)
+
+#define PVR_RA_LIST_EMPTY   0x80000000
 
 
 /**** pvr_misc.c ******************************************************/
+
+/* Move the TA on to list group `group` of the scene being registered: its
+   first OPBs and bin sizes, then TA_LIST_CONT. The previous group's lists
+   must all be done. */
+void pvr_ta_continue_group(int group);
 
 /* What event is happening (for pvr_sync_stats)? */
 #define PVR_SYNC_VBLANK     1   /* VBlank IRQ */
@@ -305,6 +375,16 @@ void pvr_blank_polyhdr_buf(int type, pvr_poly_hdr_t * buf);
 void pvr_int_handler(uint32_t code, void *data);
 void pvr_vblank_handler(uint32_t code, void *data);
 
-void pvr_start_dma(void);
+/* Give the TA the current list group's lists that were collected in the
+   scene's RAM buffers (`lists`, sent by DMA in list order; none without
+   vertex DMA) and, if `next` isn't 0, move it on to list group `next` once
+   it has taken every list of the group. Returns once the first DMA has
+   started: the rest goes on from interrupts, and pvr_group_sync() waits for
+   it. A group or DMA started before is waited for first. */
+void pvr_group_send(uint32_t lists, int next);
+
+/* Wait until the group given to pvr_group_send() has reached the TA and the
+   TA has moved on, as a list submitted directly needs. */
+void pvr_group_sync(void);
 
 #endif
