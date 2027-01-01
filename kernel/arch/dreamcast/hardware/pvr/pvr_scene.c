@@ -200,6 +200,10 @@ int pvr_list_begin(pvr_list_t list) {
 
     if(!pvr_list_dma) {
         pvr_start_ta_rendering();
+
+        /* The list group sent before reaches the TA first */
+        pvr_group_sync();
+
         sq_lock((void *)PVR_TA_INPUT);
     }
 
@@ -304,7 +308,7 @@ int pvr_list_flush(pvr_list_t list) {
    other one is submitted blank, unless the scene submitted it. Each list of
    the group then raises its done interrupt. If `next` isn't 0, the TA moves
    on to list group `next` after those. Nothing here waits for the DMA or the
-   TA. */
+   TA: pvr_group_sync() does, where the TA is needed next. */
 static void pvr_group_close(int next) {
     volatile pvr_dma_buffers_t *b = pvr_state.dma_buffers + pvr_state.ram_target;
     uint32_t lists = 0;

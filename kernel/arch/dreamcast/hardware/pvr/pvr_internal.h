@@ -172,6 +172,7 @@ typedef struct {
     int       group_cur;                 // Group being submitted
     int       group_next;                // Group the TA moves on to after the one being sent, or 0 after a scene's last
     int       group_fed;                 // >0 once the TA has been given every list of the group being sent
+    int       group_sync;                // >0 if a group was sent and not waited for (pvr_group_sync())
     uint32_t  group_presort;             // (1 << group) for each group whose TR list is presorted
     uint32_t  group_lists[PVR_MAX_LIST_GROUPS];      // (1 << idx) for each list the group has bins for
     uint32_t  group_reg_mask[PVR_MAX_LIST_GROUPS];   // TA_ALLOC_CTRL value of each group
@@ -371,8 +372,12 @@ void pvr_vblank_handler(uint32_t code, void *data);
    scene's RAM buffers (`lists`, sent by DMA in list order; none without
    vertex DMA) and, if `next` isn't 0, move it on to list group `next` once
    it has taken every list of the group. Returns once the first DMA has
-   started: the rest goes on from interrupts. A group or DMA started before
-   is waited for first. */
+   started: the rest goes on from interrupts, and pvr_group_sync() waits for
+   it. A group or DMA started before is waited for first. */
 void pvr_group_send(uint32_t lists, int next);
+
+/* Wait until the group given to pvr_group_send() has reached the TA and the
+   TA has moved on, as a list submitted directly needs. */
+void pvr_group_sync(void);
 
 #endif

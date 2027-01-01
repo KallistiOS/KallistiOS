@@ -98,6 +98,7 @@ void pvr_group_send(uint32_t lists, int next) {
     pvr_state.dma_target = pvr_state.ram_target;
     pvr_state.lists_to_dma = lists;
     pvr_state.group_next = next;
+    pvr_state.group_sync = 1;
 
     // The part of each buffer written since the group before.
     for(i = 0; i < PVR_OPB_COUNT; i++) {
@@ -110,6 +111,16 @@ void pvr_group_send(uint32_t lists, int next) {
 
     // Begin DMAing the first list.
     dma_next_list(thd_get_current());
+}
+
+void pvr_group_sync(void) {
+    if(!pvr_state.group_sync)
+        return;
+
+    sem_wait((semaphore_t *)&pvr_state.dma_lock);
+    sem_signal((semaphore_t *)&pvr_state.dma_lock);
+
+    pvr_state.group_sync = 0;
 }
 
 /* A list-done interrupt arrived. With several list groups, a list finishes
