@@ -452,6 +452,14 @@ void mmu_set_sq_addr(void *addr);
  */
 void mmu_page_set_prot(mmucontext_t *context, int virtpage, int count, page_prot_t prot);
 
+/** \brief   Force loading a virtual page into the TLB.
+    \ingroup mmu
+
+    \param  context         The context in use.
+    \param  virtpage        The virtual page to load.
+ */
+void mmu_page_ldtlb(mmucontext_t *context, int virtpage);
+
 __END_DECLS
 
 #endif  /* __ARCH_MMU_H */

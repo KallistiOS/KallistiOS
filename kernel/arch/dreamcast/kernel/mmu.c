@@ -259,6 +259,14 @@ void mmu_page_set_prot(mmucontext_t *context, int virtpage, int count, page_prot
     }
 }
 
+void mmu_page_ldtlb(mmucontext_t *context, int virtpage)
+{
+    mmupage_t *page = map_virt(context, virtpage);
+
+    if(page)
+        mmu_ldtlb_quick(page->pteh, page->ptel);
+}
+
 /* Set the given virtual page to map to the given physical page; implies
    turning on the "valid" bit. */
 static void mmu_page_map_single(mmucontext_t *context,
