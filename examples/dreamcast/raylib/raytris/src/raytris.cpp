@@ -9,7 +9,6 @@
 #include "colors/colors.h"
 #include <iostream>
 #include <string>
-#include <iostream> 
 
 #include <kos/init.h>
 #include <kos/dbgio.h>

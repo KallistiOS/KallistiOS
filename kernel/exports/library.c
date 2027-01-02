@@ -5,15 +5,14 @@
    Copyright (C) 2024 Ruslan Rostovtsev
 */
 
-#include <assert.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <errno.h>
 
 #include <kos/irq.h>
 #include <kos/library.h>
+#include <kos/limits.h>
 
 /*
 
@@ -56,8 +55,6 @@ and unloaded if it is completely unused.
 struct kllist library_list;
 
 /*****************************************************************************/
-/* Debug */
-#include <kos/dbgio.h>
 
 int library_print_list(int (*pf)(const char *fmt, ...)) {
     klibrary_t *cur;
