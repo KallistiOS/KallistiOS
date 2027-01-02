@@ -438,8 +438,27 @@ bool mmu_enabled(void);
 /** \brief   Reset the base target address for store queues.
  *  \ingroup mmu
  *
- *  \param  addr            The base address to reset to */
+ *  \param  addr            The base address to reset to
+ */
 void mmu_set_sq_addr(void *addr);
+
+/** \brief   Change the protection setting of a virtual page.
+    \ingroup mmu
+
+    \param  context         The context in use.
+    \param  virtpage        The first virtual page to modify.
+    \param  count           The number of sequential pages to modify.
+    \param  prot            The new protection setting to use.
+ */
+void mmu_page_set_prot(mmucontext_t *context, int virtpage, int count, page_prot_t prot);
+
+/** \brief   Force loading a virtual page into the TLB.
+    \ingroup mmu
+
+    \param  context         The context in use.
+    \param  virtpage        The virtual page to load.
+ */
+void mmu_page_ldtlb(mmucontext_t *context, int virtpage);
 
 __END_DECLS
 
