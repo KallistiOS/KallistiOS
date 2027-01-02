@@ -236,6 +236,29 @@ void mmu_page_unmap(mmucontext_t *context, int virtpage, int count)
     }
 }
 
+static void mmu_page_reset_ptel(mmupage_t *page)
+{
+    page->ptel = BUILD_PTEL(page->physical << PAGESIZE_BITS, 1, 1, page->prkey,
+                            page->cache, page->dirty, page->shared, page->wthru);
+}
+
+void mmu_page_set_prot(mmucontext_t *context, int virtpage, int count, page_prot_t prot)
+{
+    mmupage_t *page;
+
+    while(count) {
+        page = map_virt(context, virtpage);
+        if(page) {
+            page->prkey = prot;
+            mmu_page_reset_ptel(page);
+            mmu_page_uninstall(virtpage);
+        }
+
+        virtpage++;
+        count--;
+    }
+}
+
 /* Set the given virtual page to map to the given physical page; implies
    turning on the "valid" bit. */
 static void mmu_page_map_single(mmucontext_t *context,
@@ -297,8 +320,7 @@ static void mmu_page_map_single(mmucontext_t *context,
     page->valid = 1;
 
     page->pteh = BUILD_PTEH(vaddr, 0);
-    page->ptel = BUILD_PTEL(page->physical << PAGESIZE_BITS, 1, 1, page->prkey,
-                            page->cache, page->dirty, page->shared, page->wthru);
+    mmu_page_reset_ptel(page);
 }
 
 /* Map N pages sequentially */
