@@ -101,6 +101,7 @@ static bool mie_jvs_ready;       /* periodic poll enabled after Z80 init */
 static bool mie_z80_init_done;
 static bool mie_drv_registered;
 static uint32_t mie_jvs_output_cache;
+static bool mie_jvs_output_live;
 static mutex_t mie_bus_mtx = MUTEX_INITIALIZER;
 static volatile bool mie_bus_suspend; /* blocks new polls during sync IO */
 
@@ -782,8 +783,8 @@ bool mie_coin_add(uint8_t slot, uint16_t amount, bool block) {
     return mie_cmd_submit(req, MIE_COIN_CMD_TX_WORDS, block);
 }
 
-static void mie_jvs_output_mask_to_wire(uint32_t mask, uint8_t *wire,
-                                        uint8_t wire_bytes) {
+void mie_jvs_output_mask_to_wire(uint32_t mask, uint8_t *wire,
+                                 uint8_t wire_bytes) {
     uint8_t i;
 
     for(i = 0; i < wire_bytes; i++) {
@@ -811,7 +812,22 @@ bool mie_jvs_set_outputs(uint32_t outputs, bool block) {
     }
 
     mie_jvs_output_cache = outputs;
+    mie_jvs_output_live = true;
     return true;
+}
+
+bool mie_jvs_hold_outputs(uint32_t outputs) {
+    if(!mie_z80_init_done) {
+        return false;
+    }
+
+    mie_jvs_output_cache = outputs;
+    mie_jvs_output_live = true;
+    return true;
+}
+
+bool mie_jvs_output_held(void) {
+    return mie_jvs_output_live;
 }
 
 bool mie_jvs_set_output(uint8_t index, bool on, bool block) {

@@ -37,6 +37,7 @@
 #define JVS_CMD_FUNC_CHECK  0x14
 
 #define MIE_JVS_SW_BYTES_DEFAULT 2
+#define MIE_JVS_TYPE2_OUTPUTS    22
 
 /* Fixed offsets within the IOR JVS response buffer (see mie_ior_resp_ready). */
 #define MIE_IOR_RESP_STATUS_OFF        18
@@ -72,6 +73,9 @@ static uint8_t mie_jvs_poll_bundle_len(void) {
     }
     if(mie_jvs_poll_cfg.analog_channels > 0) {
         len = (uint8_t)(len + 2);
+    }
+    if(mie_jvs_output_held()) {
+        len = (uint8_t)(len + 2 + mie_jvs_output_wire_bytes());
     }
     return len;
 }
@@ -123,6 +127,10 @@ uint8_t mie_jvs_driver_outputs(void) {
         return MIE_JVS_OUTPUT_COUNT;
     }
     return mie_jvs_poll_cfg.driver_outputs;
+}
+
+bool mie_jvs_is_type2(void) {
+    return mie_jvs_driver_outputs() == MIE_JVS_TYPE2_OUTPUTS;
 }
 
 uint8_t mie_jvs_output_wire_bytes(void) {
@@ -182,7 +190,7 @@ void mie_build_buttons_tx(uint8_t *buf) {
     uint8_t *cmd;
     uint8_t len = 0;
 
-    memset(buf, 0, 16);
+    memset(buf, 0, 32);
     cmd = mie_jvs_req_hdr(buf, MIE_JVS_NODE, 0);
     if(mie_jvs_poll_cfg.players > 0) {
         cmd[len++] = JVS_CMD_SWINP;
@@ -196,6 +204,19 @@ void mie_build_buttons_tx(uint8_t *buf) {
     if(mie_jvs_poll_cfg.analog_channels > 0) {
         cmd[len++] = JVS_CMD_ANLINP;
         cmd[len++] = mie_jvs_poll_cfg.analog_channels;
+    }
+    if(mie_jvs_output_held()) {
+        uint8_t wire[(MIE_JVS_OUTPUT_COUNT + 7) / 8];
+        uint8_t bytes;
+        uint8_t i;
+
+        bytes = mie_jvs_output_wire_bytes();
+        mie_jvs_output_mask_to_wire(mie_jvs_get_outputs(), wire, bytes);
+        cmd[len++] = JVS_CMD_OUTPUT;
+        cmd[len++] = bytes;
+        for(i = 0; i < bytes; i++) {
+            cmd[len++] = wire[i];
+        }
     }
     buf[7] = len;
 }

@@ -61,6 +61,13 @@ static kthread_worker_t *mie_cb_worker;
 static void mie_default_cont_map(const mie_jvs_inputs_t *jvs,
                                   cont_state_t *cont);
 
+static uint16_t mie_jvs_drive_sw_mask(void) {
+    if(!mie_jvs_is_type2()) {
+        return 0;
+    }
+    return MIE_JVS_DRIVE_SW_MASK;
+}
+
 static mutex_t cbs_mtx = MUTEX_INITIALIZER;
 static mie_cont_map_fn_t cont_map_fn = mie_default_cont_map;
 
@@ -175,6 +182,8 @@ bool mie_apply_buttons(maple_response_t *resp, maple_device_t *dev) {
     uint8_t sys;
     uint16_t analog[MIE_JVS_ANALOG_CHANNELS];
     mie_jvs_panel_t panel;
+    mie_jvs_inputs_t map_jvs;
+    uint16_t drive_sw;
     uint16_t coin_raw[MIE_JVS_COIN_SLOTS];
     bool has_analog;
     bool has_coin;
@@ -230,7 +239,16 @@ bool mie_apply_buttons(maple_response_t *resp, maple_device_t *dev) {
     }
 
     /* Map JVS inputs to cont_state (default or user-provided mapper). */
-    cont_map_fn(&state->jvs, &state->cont);
+    drive_sw = mie_jvs_drive_sw_mask();
+    if(drive_sw) {
+        map_jvs = state->jvs;
+        map_jvs.p1.raw = (uint16_t)(map_jvs.p1.raw & ~drive_sw);
+        map_jvs.p2.raw = (uint16_t)(map_jvs.p2.raw & ~drive_sw);
+        cont_map_fn(&map_jvs, &state->cont);
+    }
+    else {
+        cont_map_fn(&state->jvs, &state->cont);
+    }
 
     /* Bundled poll may omit analog; keep last trigger values in that case. */
     if(!has_analog) {
@@ -394,9 +412,9 @@ static uint32_t mie_jvs_input_val(mie_jvs_input_t input,
         case MIE_JVS_IN_SYSTEM:
             return jvs->system.raw;
         case MIE_JVS_IN_P1:
-            return jvs->p1.raw;
+            return jvs->p1.raw & ~mie_jvs_drive_sw_mask();
         case MIE_JVS_IN_P2:
-            return jvs->p2.raw;
+            return jvs->p2.raw & ~mie_jvs_drive_sw_mask();
         case MIE_JVS_IN_PANEL_DIP:
             return jvs->panel.dip.raw;
         case MIE_JVS_IN_PANEL_PSW:
@@ -504,7 +522,7 @@ static void mie_default_cont_map(const mie_jvs_inputs_t *jvs,
     if(jvs->p1.down || jvs->p2.down) {
         buttons |= CONT_DPAD_DOWN;
     }
-    if(jvs->p1.sw16 || jvs->p2.sw16) {
+    if(jvs->p1.sw9 || jvs->p2.sw9) {
         buttons |= CONT_A;
     }
     if(jvs->p1.sw2 || jvs->p2.sw2) {
@@ -513,7 +531,7 @@ static void mie_default_cont_map(const mie_jvs_inputs_t *jvs,
     if(jvs->p1.sw1 || jvs->p2.sw1) {
         buttons |= CONT_X;
     }
-    if(jvs->p1.sw14 || jvs->p2.sw14) {
+    if(jvs->p1.sw10 || jvs->p2.sw10) {
         buttons |= CONT_Y;
     }
     if(jvs->p1.service || jvs->p2.service) {

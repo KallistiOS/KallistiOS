@@ -48,8 +48,9 @@
 #define MIE_UPLOAD_RETRY_DELAY_MS   5
 #define MIE_IO_RETRY_ATTEMPTS       8
 #define MIE_IO_RETRY_DELAY_MS       50
-/* 500 ms is not enough for a type 2 IO board to finish rebooting. */
-#define MIE_JVS_RESET_SETTLE_MS     750
+/* Lower delay sometimes is not enough
+ * for a type 2 IO board to finish rebooting. */
+#define MIE_JVS_RESET_SETTLE_MS     1200
 
 static maple_response_t *mie_io_retry(const void *req, int len);
 

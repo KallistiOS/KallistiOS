@@ -104,6 +104,8 @@ __BEGIN_DECLS
 #define MIE_JVS_SW14_BIT           BIT(5)  /**< \brief Push switch 8. */
 #define MIE_JVS_SW15_BIT           BIT(6)  /**< \brief Push switch 9. */
 #define MIE_JVS_SW16_BIT           BIT(7)  /**< \brief Push switch 10. */
+#define MIE_JVS_DRIVE_SW_MASK      (MIE_JVS_SW13_BIT | MIE_JVS_SW14_BIT | \
+                                    MIE_JVS_SW15_BIT | MIE_JVS_SW16_BIT) /**< \brief Drive-board status on Type 2, SW13 to SW16. */
 #define MIE_JVS_COIN_INSERT_BIT    BIT(0)  /**< \brief Coin slot insert edge for MIE_JVS_IN_COIN*. */
 #define MIE_JVS_PANEL_DIP1_BIT     BIT(0)  /**< \brief Panel DIP switch 1. */
 #define MIE_JVS_PANEL_DIP2_BIT     BIT(1)  /**< \brief Panel DIP switch 2. */
@@ -291,16 +293,19 @@ typedef struct mie_state {
     - p1.down / p2.down -> CONT_DPAD_DOWN
     - p1.left / p2.left -> CONT_DPAD_LEFT
     - p1.right / p2.right -> CONT_DPAD_RIGHT
-    - p1.sw16 / p2.sw16 -> CONT_A
+    - p1.sw9 / p2.sw9 -> CONT_A
     - p1.sw2 / p2.sw2 -> CONT_B
     - p1.sw1 / p2.sw1 -> CONT_X
-    - p1.sw14 / p2.sw14 -> CONT_Y
+    - p1.sw10 / p2.sw10 -> CONT_Y
     - p1.service / p2.service -> CONT_Z
     - panel.psw.test -> CONT_C
     - panel.psw.service -> CONT_D
     - wheel -> joyx (-128 to 127)
     - accel -> rtrig (0 to 255)
     - brake -> ltrig (0 to 255)
+
+    sw13 through sw16 on both players carry the drive-board status byte
+    and stay unmapped.
 
     The default mapper skips wheel and pedals when wheel and accel raw values
     differ by no more than 0x500.
@@ -539,6 +544,17 @@ bool mie_coin_add(uint8_t slot, uint16_t amount, bool block);
 */
 uint8_t mie_jvs_driver_outputs(void);
 
+/** \brief   Check whether the connected JVS I/O is Type 2.
+    \retval true            The board reports 22 general purpose outputs.
+    \retval false           The board reports a different output count.
+
+    Type 2 (837-13844) exposes 22 outputs and carries the drive-board
+    switches. A Type 1 board reports fewer outputs.
+
+    \sa mie_jvs_driver_outputs
+*/
+bool mie_jvs_is_type2(void);
+
 /** \brief   Set all JVS general purpose outputs at once.
     \param  outputs         Output bitmask in JVS wire order.
     \param  block           \c true to wait for completion; \c false to queue only.
@@ -567,6 +583,174 @@ bool mie_jvs_set_output(uint8_t index, bool on, bool block);
     \sa mie_jvs_set_outputs
 */
 uint32_t mie_jvs_get_outputs(void);
+
+/** @} */
+
+/** \defgroup mie_ffb Steering Wheel Force Feedback
+    \brief    Sega drive board on the JVS I/O
+    \ingroup  mie
+
+    Sega drive board behind a JVS I/O Type 2 (837-13844).
+
+    The board takes one command byte and returns one status byte.
+    The wheel angle is a separate JVS analog channel. Opcodes live in
+    the drive board EPROM, so a Model 3 or Hikaru ROM still runs on a
+    NAOMI I/O.
+
+    EPR-21867 (F355) and EPR-23000 (18 Wheeler) are the NAOMI programs.
+    EPR-20512 (Rally 2) and EPR-20985 (Daytona USA 2) are Model 3 programs.
+    EPR-20512 (Nascar Arcade) is the Hikaru program.
+
+    mie_ffb_fx_t is the live effect. Field widths are fixed by the ROM, so
+    they are not a second set of parameters.
+
+    @{
+*/
+
+/** \brief F355 centering table. Ignored by ROMs that have no speed field. */
+typedef enum mie_ffb_spring {
+    MIE_FFB_SPRING_ABRUPT = 0,  /**< \brief Deadzone, then stepped force. */
+    MIE_FFB_SPRING_LIGHT,       /**< \brief Linear ramp, 96 counts. */
+    MIE_FFB_SPRING_MEDIUM,      /**< \brief Linear ramp, 48 counts. */
+    MIE_FFB_SPRING_HIGH         /**< \brief Linear ramp, 32 counts. */
+} mie_ffb_spring_t;
+
+/** \brief Which game's drive-board commands to speak.
+
+    Several games share one ROM and therefore the same bytes.
+*/
+typedef enum mie_ffb_profile {
+    MIE_FFB_PROFILE_F355 = 0,       /**< \brief EPR-21867. Tested on hardware. */
+    MIE_FFB_PROFILE_18WHEELER,      /**< \brief EPR-23000. Tested on hardware. */
+    // MIE_FFB_PROFILE_TOKYO_BUS,   /**< \brief Unknown EPR. Not dumped yet? */
+    // MIE_FFB_PROFILE_JAMBO,       /**< \brief Unknown EPR. Not dumped yet? */
+    MIE_FFB_PROFILE_RALLY2,         /**< \brief EPR-20512. Tested on hardware. */
+    MIE_FFB_PROFILE_NASCAR,         /**< \brief EPR-20512. Need verification. */
+    MIE_FFB_PROFILE_DAYTONA2,       /**< \brief EPR-20985. Tested on hardware. */
+    // MIE_FFB_PROFILE_SCUD,           /**< \brief EPR-19338A. TODO */
+    // MIE_FFB_PROFILE_DIRT_DEVILS,    /**< \brief EPR-19338A. TODO */
+    // MIE_FFB_PROFILE_ECA,            /**< \brief EPR-19338A. TODO */
+    // MIE_FFB_PROFILE_INDY500,        /**< \brief EPR-18261. TODO */
+    // MIE_FFB_PROFILE_TOURING_CAR,    /**< \brief EPR-18261. TODO */
+    // MIE_FFB_PROFILE_OVER_REV,       /**< \brief EPR-18261. TODO */
+    // MIE_FFB_PROFILE_SUPER_GT,       /**< \brief EPR-18261. TODO */
+    // MIE_FFB_PROFILE_LE_MANS,        /**< \brief EPR-18261. TODO */
+    MIE_FFB_PROFILE_COUNT           /**< \brief One past the last profile. */
+} mie_ffb_profile_t;
+
+/** \brief Latched drive-board state.
+
+    mie_ffb_fx() returns this. test_mode and board_present
+    are status only.
+*/
+typedef struct mie_ffb_fx {
+    mie_ffb_profile_t profile;  /**< \brief Game the commands are encoded for. */
+    bool active;                /**< \brief Board is accepting effects. */
+    bool test_mode;             /**< \brief NAOMI test echo is armed. */
+    bool board_present;         /**< \brief Init completed for this ROM. */
+    uint8_t power_pct;          /**< \brief Motor scale, 0..100. */
+    uint8_t spring_gain;        /**< \brief Spring strength, 0..15. */
+    uint8_t spring_speed;       /**< \brief \ref mie_ffb_spring_t. */
+    uint8_t damper;             /**< \brief Friction, 0x80 is off. */
+    uint8_t rumble;             /**< \brief Rumble level, 0..63. */
+    int8_t torque;              /**< \brief Constant torque, -7..7. */
+    uint8_t reply;              /**< \brief Last logical status byte. */
+    uint8_t cmd;                /**< \brief Last command byte written to the bus. */
+    uint32_t rumble_ms;         /**< \brief Uptime when rumble was latched. */
+} mie_ffb_fx_t;
+
+/** \brief   Initialize the drive board for the active profile.
+    \param  power_pct       Requested scale, snapped to the ROM's steps.
+    \retval true            The board accepted the init sequence.
+    \retval false           A write failed or the board did not acknowledge.
+
+    NAOMI profiles wait until power-on wheel positioning finishes
+    before the first stop command.
+*/
+bool mie_ffb_start(uint8_t power_pct);
+
+
+/** \brief   Stop every effect.
+    \sa mie_ffb_command
+*/
+bool mie_ffb_stop(void);
+
+/** \brief   Select the game profile.
+    \param  profile         Game whose drive-board commands to speak.
+    \retval true            Profile stored.
+    \retval false           \p profile is not a known value.
+*/
+bool mie_ffb_set_profile(mie_ffb_profile_t profile);
+
+/** \brief   Latched effect state.
+    \return                 Internal state. Do not modify it.
+*/
+const mie_ffb_fx_t *mie_ffb_fx(void);
+
+/** \brief   Send one logical drive-board command.
+    \param  cmd             Command byte the board CPU sees.
+    \retval true            Outputs updated.
+    \retval false           JVS is down or the write failed.
+
+    Lamp outputs outside the drive-board field are preserved.
+*/
+bool mie_ffb_command(uint8_t cmd);
+
+/** \brief   Decode the drive board reply from the latest switch poll.
+    \return                 Logical status byte. The last decoded value is
+                            returned when no MIE status is available.
+*/
+uint8_t mie_ffb_reply(void);
+
+/** \brief   Enable or disable effect acceptance.
+    \param  on              \c true sends enable, \c false sends stop.
+*/
+bool mie_ffb_enable(bool on);
+
+/** \brief   Set motor power for the active profile.
+
+    NAOMI boards accept the power byte only while stopped.
+*/
+bool mie_ffb_set_power(uint8_t pct);
+
+/** \brief   Set the centering spring.
+    \param  gain            Strength 0..15.
+    \param  speed           F355 table. Daytona uses it as the centering slope.
+    \retval false           The JVS write failed.
+
+    EPR-20512 has no spring opcode. The call is rejected.
+*/
+bool mie_ffb_set_spring(uint8_t gain, mie_ffb_spring_t speed);
+
+/** \brief   Set friction.
+    \param  value           0x80 is off. Farther from 0x80 is stronger.
+    \retval false           EPR-20512 or EPR-20985, or the write failed.
+
+    EPR-20985 has no separate friction effect. The spring stays on the
+    strength and slope from mie_ffb_set_spring().
+*/
+bool mie_ffb_set_damper(uint8_t value);
+
+/** \brief   Pulse the wheel. NAOMI plays 25 Hz for 650 ms.
+    \param  level           0..63.
+*/
+bool mie_ffb_set_rumble(uint8_t level);
+
+/** \brief   Set constant torque and store it in mie_ffb_fx().
+    \param  steps           -7..7. Negative rolls one way, positive the other.
+
+    On EPR-20512 the value is scaled to a native step in -63..63.
+*/
+bool mie_ffb_set_torque(int8_t steps);
+
+/** \brief   Send a torque step for the active profile.
+    \param  steps           Negative rolls one way, positive the other.
+                            EPR-20512 keeps -63..63. Other profiles keep -7..7.
+
+    EPR-20512 leaves the stored torque from mie_ffb_set_torque() unchanged.
+    F355 reverses the sign.
+*/
+bool mie_ffb_drive(int8_t steps);
 
 /** @} */
 
